@@ -1114,8 +1114,12 @@ impl<'a> Translator<'a> {
                 self.includes(d)?
             }
             "props" | "error" | "enderror" | "csrf" | "method" => self.forms(d)?,
-            "push" | "stack" | "extends" | "section" | "yield" | "endpush" | "once" | "endonce"
-            | "endsection" => self.layout(d)?,
+            "push" | "stack" | "extends" | "endpush" | "once" | "endonce" => self.layout(d)?,
+            "section" | "yield" | "endsection" | "stop" | "show" | "append" | "overwrite" => {
+                self.sections(d)?
+            }
+            "hasSection" | "sectionMissing" if d.has_args => self.sections(d)?,
+            "parent" if !d.glued => self.sections(d)?,
             _ => {
                 self.out.push('@');
                 self.i += 1;
@@ -1666,11 +1670,138 @@ impl<'a> Translator<'a> {
         Ok(end)
     }
 
+    /// Sections follow Blade: each definition replaces the `@parent` marker left by an
+    /// earlier one, so a child's section wraps the layout's default.
+    fn sections(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        let section_name = |literal: &str| -> Result<String, Error> {
+            let literal = literal.trim();
+            let quoted = literal.len() >= 2
+                && ((literal.starts_with('\'') && literal.ends_with('\''))
+                    || (literal.starts_with('"') && literal.ends_with('"')));
+            if !quoted {
+                return Err(error(name, source, i, "expected a quoted name"));
+            }
+            let value = &literal[1..literal.len() - 1];
+            if value.is_empty()
+                || !value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                return Err(error(name, source, i, "invalid template or section name"));
+            }
+            Ok(value.to_owned())
+        };
+        match dir {
+            "section" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                let parts = split_list(arg)
+                    .ok_or_else(|| error(name, source, i, "unbalanced arguments"))?;
+                match parts.as_slice() {
+                    [only] => {
+                        let value = section_name(only)?;
+                        self.stack.push(("section", false));
+                        self.sections.push((value, i));
+                        self.out
+                            .push_str(&format!("{{% set __sword_section_{i} %}}"));
+                    }
+                    [first, content] => {
+                        // The inline form has no closing tag; its content is escaped.
+                        let value = section_name(first)?;
+                        expression(name, source, i, content)?;
+                        self.out.push_str(&format!(
+                            "{{% set __sword_section_result_{i} = __sword_section(\"{value}\", (({})|e), \"stop\") %}}",
+                            content.trim()
+                        ));
+                    }
+                    _ => {
+                        return Err(error(
+                            name,
+                            source,
+                            i,
+                            "expected @section('name') or @section('name', content)",
+                        ));
+                    }
+                }
+            }
+            "yield" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                let parts = split_list(arg)
+                    .ok_or_else(|| error(name, source, i, "unbalanced arguments"))?;
+                match parts.as_slice() {
+                    [only] => {
+                        let value = section_name(only)?;
+                        self.out
+                            .push_str(&format!("{{{{ __sword_yield(\"{value}\") }}}}"));
+                    }
+                    [first, default] => {
+                        let value = section_name(first)?;
+                        expression(name, source, i, default)?;
+                        self.out.push_str(&format!(
+                            "{{{{ __sword_yield(\"{value}\", {}) }}}}",
+                            default.trim()
+                        ));
+                    }
+                    _ => {
+                        return Err(error(
+                            name,
+                            source,
+                            i,
+                            "expected @yield('name') or @yield('name', default)",
+                        ));
+                    }
+                }
+            }
+            "endsection" | "stop" | "show" | "append" | "overwrite" => {
+                if !matches!(self.stack.last(), Some(("section", _))) {
+                    return Err(error(name, source, i, &format!("unexpected @{dir}")));
+                }
+                self.stack.pop();
+                let (section, id) = self
+                    .sections
+                    .pop()
+                    .expect("section stack matches directives");
+                let mode = match dir {
+                    "overwrite" => "overwrite",
+                    "append" => "append",
+                    _ => "stop",
+                };
+                self.out.push_str(&format!("{{% endset %}}{{% set __sword_section_result_{id} = __sword_section(\"{section}\", __sword_section_{id}, \"{mode}\") %}}"));
+                if dir == "show" {
+                    self.out
+                        .push_str(&format!("{{{{ __sword_yield(\"{section}\") }}}}"));
+                }
+            }
+            "parent" => {
+                let Some((section, _)) = self.sections.last() else {
+                    return Err(error(name, source, i, "@parent outside a section"));
+                };
+                self.out
+                    .push_str(&format!("{{{{ __sword_parent(\"{section}\") }}}}"));
+            }
+            _ => {
+                // `@hasSection` and `@sectionMissing`, closed by `@endif`.
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                let value = section_name(arg)?;
+                let test = if dir == "hasSection" { "" } else { "not " };
+                self.stack.push(("if", false));
+                self.out.push_str(&format!(
+                    "{{% if {test}__sword_has_section(\"{value}\") %}}"
+                ));
+            }
+        }
+        Ok(end)
+    }
+
     fn layout(&mut self, d: Directive) -> Result<usize, Error> {
         let (name, source) = (self.name, self.source);
         let (dir, i, mut end) = (d.name, d.start, d.end);
         match dir {
-            "push" | "stack" | "extends" | "section" | "yield" => {
+            "push" | "stack" | "extends" => {
                 let (arg, next) = argument(name, source, end)?;
                 end = next;
                 let literal = arg.trim();
@@ -1704,15 +1835,7 @@ impl<'a> Translator<'a> {
                         let (line, column) = line_column(source, i);
                         self.out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\", {line}, {column}) %}}{{% extends \"{value}\" %}}"));
                     }
-                    "section" => {
-                        self.stack.push(("section", false));
-                        self.sections.push((value.to_owned(), i));
-                        self.out
-                            .push_str(&format!("{{% set __sword_section_{i} %}}"));
-                    }
-                    _ => self
-                        .out
-                        .push_str(&format!("{{{{ __sword_yield(\"{value}\") }}}}")),
+                    _ => unreachable!("routed by directive()"),
                 }
             }
             "endpush" => {
@@ -1734,16 +1857,6 @@ impl<'a> Translator<'a> {
                     return Err(error(name, source, i, "unexpected @endonce"));
                 }
                 self.out.push_str("{% endif %}");
-            }
-            "endsection" => {
-                if !matches!(self.stack.pop(), Some(("section", _))) {
-                    return Err(error(name, source, i, "unexpected @endsection"));
-                }
-                let (section, id) = self
-                    .sections
-                    .pop()
-                    .expect("section stack matches directives");
-                self.out.push_str(&format!("{{% endset %}}{{% set __sword_section_result_{id} = __sword_section(\"{section}\", __sword_section_{id}) %}}"));
             }
             _ => unreachable!("routed by directive()"),
         }

@@ -59,10 +59,10 @@ Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` re
 ## Layouts, sections, stacks, and subviews
 
 - [x] **Supported:** `@extends('layout')`.
-- [ ] **Partial:** `@section('name')` / `@endsection` are supported; `@stop`, `@show`, `@overwrite`, and `@append` are not.
-- [ ] **Partial:** `@yield('name')` is supported; a default fallback argument is not.
-- [ ] **Not supported:** `@parent`.
-- [ ] **Not supported:** `@hasSection` and `@sectionMissing`.
+- [x] **Supported:** `@section('name')` ... `@endsection`, the inline `@section('name', content)` (content is escaped), and the closers `@stop`, `@show`, `@append` and `@overwrite`. Definitions combine in Blade's order: a layout's section wraps or is replaced by the child's, `@append` adds after what exists, and `@overwrite` replaces it.
+- [x] **Supported:** `@yield('name')` and `@yield('name', default)`; the default is an expression and is escaped when printed.
+- [x] **Supported:** `@parent` inside a section, including chains through several layouts. An unresolved `@parent` prints nothing.
+- [x] **Supported:** `@hasSection('name')` and `@sectionMissing('name')`, closed by `@endif` and accepting `@else`. A section that holds only whitespace counts as missing, as in Blade.
 - [ ] **Partial:** `@include('view')` and `@include('view', {'key': value})` take a quoted literal name, inherit caller scope, and add the data object for the included view only. Values are evaluated in the caller's scope before binding. Variable view names are not supported.
 - [x] **Supported:** `@includeIf`, `@includeWhen`, `@includeUnless`, and `@includeFirst` follow Blade's output and lazy-lookup behavior; `@includeFirst` fails with a clear error when no view exists.
 - [ ] **Partial:** `@each('view', items, 'item', 'empty')` matches Blade for sequences, maps (`key` is bound), empty views and `raw|` text. It shares the caller's scope instead of starting an empty one, and `items` must be a sequence or a map.

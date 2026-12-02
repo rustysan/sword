@@ -59,6 +59,8 @@ pub(crate) fn render_with_loader(
         stacks: std::collections::HashMap<String, Vec<(usize, String)>>,
         sections: std::collections::HashMap<String, String>,
         once: std::collections::HashSet<(String, usize)>,
+        /// Per-render token that makes `@parent` markers unforgeable by view data.
+        parent_token: u64,
     }
     let loader = Arc::new(loader);
     let translated = cache
@@ -84,6 +86,12 @@ pub(crate) fn render_with_loader(
         stacks: Default::default(),
         sections: Default::default(),
         once: Default::default(),
+        parent_token: {
+            use std::hash::{BuildHasher, Hasher};
+            std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish()
+        },
     }));
     let mut env = if let Some(env) = cache.root_env(name, cache_path.as_deref(), source) {
         env
@@ -120,33 +128,64 @@ pub(crate) fn render_with_loader(
         "form_errors",
         Value::from_iter(std::iter::empty::<(String, Value)>()),
     );
+    fn lock_state<T>(state: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, minijinja::Error> {
+        state.lock().map_err(|_| {
+            minijinja::Error::new(
+                minijinja::ErrorKind::InvalidOperation,
+                "template state unavailable",
+            )
+        })
+    }
     let setting_section = Arc::clone(&state);
     env.add_function(
         "__sword_section",
-        move |name: String, content: String| -> Result<String, minijinja::Error> {
-            let mut state = setting_section.lock().map_err(|_| {
-                minijinja::Error::new(
-                    minijinja::ErrorKind::InvalidOperation,
-                    "template state unavailable",
-                )
-            })?;
-            state.sections.entry(name).or_insert(content);
+        move |name: String, content: String, mode: String| -> Result<String, minijinja::Error> {
+            let mut state = lock_state(&setting_section)?;
+            let marker = parent_marker(state.parent_token, &name);
+            let merged = match (state.sections.get(&name), mode.as_str()) {
+                (Some(existing), "stop") => existing.replace(&marker, &content),
+                (Some(existing), "append") => format!("{existing}{content}"),
+                _ => content,
+            };
+            state.sections.insert(name, merged);
             Ok(String::new())
         },
     );
     let yielding_section = Arc::clone(&state);
     env.add_function(
         "__sword_yield",
+        move |name: String, default: Option<Value>| -> Result<Value, minijinja::Error> {
+            let state = lock_state(&yielding_section)?;
+            let marker = parent_marker(state.parent_token, &name);
+            Ok(match state.sections.get(&name) {
+                // An unresolved `@parent` has nothing above it to show.
+                Some(content) => Value::from_safe_string(content.replace(&marker, "")),
+                // The default is escaped when it is printed, like Blade's `e($default)`.
+                None => default.unwrap_or_else(|| Value::from("")),
+            })
+        },
+    );
+    let parent_state = Arc::clone(&state);
+    env.add_function(
+        "__sword_parent",
         move |name: String| -> Result<Value, minijinja::Error> {
-            let state = yielding_section.lock().map_err(|_| {
-                minijinja::Error::new(
-                    minijinja::ErrorKind::InvalidOperation,
-                    "template state unavailable",
-                )
-            })?;
-            Ok(Value::from_safe_string(
-                state.sections.get(&name).cloned().unwrap_or_default(),
-            ))
+            let state = lock_state(&parent_state)?;
+            Ok(Value::from_safe_string(parent_marker(
+                state.parent_token,
+                &name,
+            )))
+        },
+    );
+    let has_state = Arc::clone(&state);
+    env.add_function(
+        "__sword_has_section",
+        move |name: String| -> Result<bool, minijinja::Error> {
+            let state = lock_state(&has_state)?;
+            let marker = parent_marker(state.parent_token, &name);
+            Ok(state
+                .sections
+                .get(&name)
+                .is_some_and(|content| !content.replace(&marker, "").trim().is_empty()))
         },
     );
     let pushing = Arc::clone(&state);
@@ -533,6 +572,10 @@ fn csrf_token(value: Value) -> Result<Value, minijinja::Error> {
     } else {
         Ok(value)
     }
+}
+
+fn parent_marker(token: u64, section: &str) -> String {
+    format!("\u{e000}sword-parent:{token:x}:{section}\u{e001}")
 }
 
 /// `@each` input as `(key, value)` pairs: positions for a sequence, keys for a map.

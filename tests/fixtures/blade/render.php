@@ -55,6 +55,8 @@ $cases = [
     'overrides' => ['level' => 'warning'],
     'attributes' => ['id' => 'caller"<&'],
     'includes' => ['title' => '<T>', 'name' => '<N>', 'on' => true, 'rows' => ['x' => 'one', 'y' => '<two>'], 'list' => ['a', '<b>'], 'blank' => []],
+    'sections' => ['name' => '<N>', 'foot' => true, 'fallback' => '<fb>'],
+    'sections-plain' => ['foot' => false, 'fallback' => 'fb'],
     'untaken' => ['show' => false],
     'layout' => ['customer' => '<Ada>'],
     'scope' => ['title' => 'Caller <title>'],
