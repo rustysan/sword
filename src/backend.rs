@@ -59,6 +59,8 @@ pub(crate) fn render_with_loader(
         stacks: std::collections::HashMap<String, Vec<(usize, String)>>,
         sections: std::collections::HashMap<String, String>,
         once: std::collections::HashSet<(String, usize)>,
+        once_keys: std::collections::HashSet<String>,
+        prepends: std::collections::HashMap<String, Vec<(usize, String)>>,
         /// Per-render token that makes `@parent` markers unforgeable by view data.
         parent_token: u64,
     }
@@ -86,6 +88,8 @@ pub(crate) fn render_with_loader(
         stacks: Default::default(),
         sections: Default::default(),
         once: Default::default(),
+        once_keys: Default::default(),
+        prepends: Default::default(),
         parent_token: {
             use std::hash::{BuildHasher, Hasher};
             std::collections::hash_map::RandomState::new()
@@ -188,6 +192,24 @@ pub(crate) fn render_with_loader(
                 .is_some_and(|content| !content.replace(&marker, "").trim().is_empty()))
         },
     );
+    // Blade groups stack content by render depth: a view nested deeper pushes into its
+    // own group, and groups print in the order they were first used.
+    fn render_depth(state: &Runtime, current: &str) -> usize {
+        let mut depth = 1;
+        let mut index = state.active.iter().rposition(|frame| frame.name == current);
+        while let Some(at) = index {
+            let Some((caller, _, _)) = state.active[at].caller.as_ref() else {
+                break;
+            };
+            index = state.active[..at]
+                .iter()
+                .rposition(|frame| &frame.name == caller);
+            if index.is_some() {
+                depth += 1;
+            }
+        }
+        depth
+    }
     let pushing = Arc::clone(&state);
     env.add_function(
         "__sword_push",
@@ -195,28 +217,8 @@ pub(crate) fn render_with_loader(
               name: String,
               content: String|
               -> Result<String, minijinja::Error> {
-            let mut state = pushing.lock().map_err(|_| {
-                minijinja::Error::new(
-                    minijinja::ErrorKind::InvalidOperation,
-                    "template state unavailable",
-                )
-            })?;
-            let mut depth = 1;
-            let mut index = state
-                .active
-                .iter()
-                .rposition(|frame| frame.name == current.name());
-            while let Some(at) = index {
-                let Some((caller, _, _)) = state.active[at].caller.as_ref() else {
-                    break;
-                };
-                index = state.active[..at]
-                    .iter()
-                    .rposition(|frame| &frame.name == caller);
-                if index.is_some() {
-                    depth += 1;
-                }
-            }
+            let mut state = lock_state(&pushing)?;
+            let depth = render_depth(&state, current.name());
             let groups = state.stacks.entry(name).or_default();
             if let Some((_, existing)) = groups.iter_mut().find(|(level, _)| *level == depth) {
                 existing.push_str(&content);
@@ -226,28 +228,51 @@ pub(crate) fn render_with_loader(
             Ok(String::new())
         },
     );
+    let prepending = Arc::clone(&state);
+    env.add_function(
+        "__sword_prepend",
+        move |current: &minijinja::State<'_, '_>,
+              name: String,
+              content: String|
+              -> Result<String, minijinja::Error> {
+            let mut state = lock_state(&prepending)?;
+            let depth = render_depth(&state, current.name());
+            let groups = state.prepends.entry(name).or_default();
+            if let Some((_, existing)) = groups.iter_mut().find(|(level, _)| *level == depth) {
+                existing.insert_str(0, &content);
+            } else {
+                groups.push((depth, content));
+            }
+            Ok(String::new())
+        },
+    );
     let stacking = Arc::clone(&state);
     env.add_function(
         "__sword_stack",
-        move |name: String| -> Result<Value, minijinja::Error> {
-            let state = stacking.lock().map_err(|_| {
-                minijinja::Error::new(
-                    minijinja::ErrorKind::InvalidOperation,
-                    "template state unavailable",
-                )
-            })?;
-            Ok(Value::from_safe_string(
-                state
-                    .stacks
-                    .get(&name)
-                    .map(|groups| {
-                        groups
-                            .iter()
-                            .map(|(_, content)| content.as_str())
-                            .collect::<String>()
-                    })
-                    .unwrap_or_default(),
-            ))
+        move |name: String, default: Option<String>| -> Result<Value, minijinja::Error> {
+            let state = lock_state(&stacking)?;
+            let pushed = state.stacks.get(&name);
+            let prepended = state.prepends.get(&name);
+            if pushed.is_none() && prepended.is_none() {
+                // The default is template text written by the author, printed raw as in Blade.
+                return Ok(Value::from_safe_string(default.unwrap_or_default()));
+            }
+            // Prepended groups print newest first, then the pushed groups in order.
+            let mut output = String::new();
+            for (_, content) in prepended.into_iter().flatten().rev() {
+                output.push_str(content);
+            }
+            for (_, content) in pushed.into_iter().flatten() {
+                output.push_str(content);
+            }
+            Ok(Value::from_safe_string(output))
+        },
+    );
+    let keyed_once = Arc::clone(&state);
+    env.add_function(
+        "__sword_once_key",
+        move |key: String| -> Result<bool, minijinja::Error> {
+            Ok(lock_state(&keyed_once)?.once_keys.insert(key))
         },
     );
     let once = Arc::clone(&state);

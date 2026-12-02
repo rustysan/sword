@@ -67,11 +67,11 @@ Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` re
 - [x] **Supported:** `@includeIf`, `@includeWhen`, `@includeUnless`, and `@includeFirst` follow Blade's output and lazy-lookup behavior; `@includeFirst` fails with a clear error when no view exists.
 - [ ] **Partial:** `@each('view', items, 'item', 'empty')` matches Blade for sequences, maps (`key` is bound), empty views and `raw|` text. It shares the caller's scope instead of starting an empty one, and `items` must be a sequence or a map.
 - [x] **Supported:** `@push('scripts')` / `@endpush`.
-- [ ] **Not supported:** `@prepend` / `@endprepend`.
-- [ ] **Partial:** `@stack('scripts')` renders pushed content; prepending and default arguments are not supported.
-- [ ] **Partial:** `@pushOnce` / `@endPushOnce` are unavailable; wrap `@push` in `@once` for the common behavior.
-- [ ] **Not supported:** `@prependOnce` / `@endPrependOnce`.
-- [x] **Supported:** `@once` / `@endonce` runs each block once per Sword render. Explicit keys such as `@once('key')` are not supported.
+- [x] **Supported:** `@prepend('scripts')` / `@endprepend`. Prepended content prints newest first, before pushed content, grouped by render depth exactly as in Blade.
+- [x] **Supported:** `@stack('scripts')` and `@stack('scripts', 'default')`. The default is a quoted literal, printed raw as in Blade, and is used only when nothing was pushed or prepended (an empty push counts).
+- [x] **Supported:** `@pushOnce('stack')` / `@endPushOnce` and `@pushOnce('stack', 'key')`. A skipped block never evaluates its body.
+- [x] **Supported:** `@prependOnce('stack')` / `@endPrependOnce`, with the same keys as `@pushOnce`.
+- [x] **Supported:** `@once` / `@endonce` runs each block once per render, keyed by template and position. `@once('key')` shares one key across the whole render; keys are quoted literals (letters, digits, `_`, `-`, `.`, `:`) rather than expressions.
 - [ ] **Not supported:** `@fragment` / `@endfragment` and independent fragment rendering.
 
 ```html

@@ -721,7 +721,7 @@ struct Translator<'a> {
     stack: Vec<(&'static str, bool)>,
     slot_names: Vec<String>,
     switches: Vec<Switch>,
-    pushes: Vec<(String, usize)>,
+    pushes: Vec<(String, usize, &'static str)>,
     sections: Vec<(String, usize)>,
     components: Vec<(String, bool, String, usize, usize)>,
 }
@@ -1114,7 +1114,10 @@ impl<'a> Translator<'a> {
                 self.includes(d)?
             }
             "props" | "error" | "enderror" | "csrf" | "method" => self.forms(d)?,
-            "push" | "stack" | "extends" | "endpush" | "once" | "endonce" => self.layout(d)?,
+            "extends" => self.layout(d)?,
+            "push" | "stack" | "endpush" | "once" | "endonce" | "endprepend" | "endPushOnce"
+            | "endPrependOnce" => self.stacks(d)?,
+            "prepend" | "pushOnce" | "prependOnce" if d.has_args => self.stacks(d)?,
             "section" | "yield" | "endsection" | "stop" | "show" | "append" | "overwrite" => {
                 self.sections(d)?
             }
@@ -1800,57 +1803,161 @@ impl<'a> Translator<'a> {
     fn layout(&mut self, d: Directive) -> Result<usize, Error> {
         let (name, source) = (self.name, self.source);
         let (dir, i, mut end) = (d.name, d.start, d.end);
+        debug_assert_eq!(dir, "extends");
+        let (arg, next) = argument(name, source, end)?;
+        end = next;
+        let value = view_name(name, source, i, arg)?;
+        let (line, column) = line_column(source, i);
+        self.out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\", {line}, {column}) %}}{{% extends \"{value}\" %}}"));
+        Ok(end)
+    }
+
+    /// Stacks: `@push`, `@prepend`, their `Once` forms, `@stack` and `@once`.
+    ///
+    /// A once key is a quoted literal shared by every template in the render; without
+    /// one the block is keyed by its position in its own template, like Blade's
+    /// compile-time id.
+    fn stacks(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        let literal = |text: &str, what: &str, extra: &[char]| -> Result<String, Error> {
+            let text = text.trim();
+            let quoted = text.len() >= 2
+                && ((text.starts_with('\'') && text.ends_with('\''))
+                    || (text.starts_with('"') && text.ends_with('"')));
+            if !quoted {
+                return Err(error(name, source, i, &format!("expected a quoted {what}")));
+            }
+            let value = &text[1..text.len() - 1];
+            if value.is_empty()
+                || !value.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || c == '_' || c == '-' || extra.contains(&c)
+                })
+            {
+                return Err(error(name, source, i, &format!("invalid {what}")));
+            }
+            Ok(value.to_owned())
+        };
+        let arguments = |end: &mut usize| -> Result<Vec<String>, Error> {
+            let (arg, next) = argument(name, source, *end)?;
+            *end = next;
+            split_list(arg)
+                .map(|parts| parts.into_iter().map(str::to_owned).collect())
+                .ok_or_else(|| error(name, source, i, "unbalanced arguments"))
+        };
         match dir {
-            "push" | "stack" | "extends" => {
-                let (arg, next) = argument(name, source, end)?;
-                end = next;
-                let literal = arg.trim();
-                if literal.len() < 2
-                    || !((literal.starts_with('\'') && literal.ends_with('\''))
-                        || (literal.starts_with('"') && literal.ends_with('"')))
-                {
-                    return Err(error(name, source, i, "expected a quoted name"));
+            "push" | "prepend" | "pushOnce" | "prependOnce" => {
+                let parts = arguments(&mut end)?;
+                let once = dir.ends_with("Once");
+                let max = if once { 2 } else { 1 };
+                if parts.is_empty() || parts.len() > max {
+                    let shape = if once {
+                        format!("expected @{dir}('stack') or @{dir}('stack', 'key')")
+                    } else {
+                        format!("expected @{dir}('stack')")
+                    };
+                    return Err(error(name, source, i, &shape));
                 }
-                let value = &literal[1..literal.len() - 1];
-                if value.is_empty()
-                    || !value.chars().all(|c| {
-                        c.is_ascii_alphanumeric()
-                            || c == '_'
-                            || c == '-'
-                            || (matches!(dir, "include" | "extends") && c == '.')
-                    })
-                {
-                    return Err(error(name, source, i, "invalid template or section name"));
+                let stack = literal(&parts[0], "stack name", &[])?;
+                let kind = match dir {
+                    "push" => "push",
+                    "prepend" => "prepend",
+                    "pushOnce" => "pushonce",
+                    _ => "prependonce",
+                };
+                if once {
+                    let test = match parts.get(1) {
+                        Some(key) => format!(
+                            "__sword_once_key(\"{}\")",
+                            literal(key, "once key", &['.', ':'])?
+                        ),
+                        None => format!("__sword_once({i})"),
+                    };
+                    self.out.push_str(&format!("{{% if {test} %}}"));
                 }
-                match dir {
-                    "push" => {
-                        self.stack.push(("push", false));
-                        self.pushes.push((value.to_owned(), i));
-                        self.out.push_str(&format!("{{% set __sword_push_{i} %}}"));
-                    }
-                    "stack" => self
-                        .out
-                        .push_str(&format!("{{{{ __sword_stack(\"{value}\") }}}}")),
-                    "extends" => {
-                        let (line, column) = line_column(source, i);
-                        self.out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\", {line}, {column}) %}}{{% extends \"{value}\" %}}"));
-                    }
-                    _ => unreachable!("routed by directive()"),
+                self.stack.push((kind, false));
+                self.pushes.push((stack, i, kind));
+                self.out.push_str(&format!("{{% set __sword_push_{i} %}}"));
+            }
+            "endpush" | "endprepend" | "endPushOnce" | "endPrependOnce" => {
+                let expected = match dir {
+                    "endpush" => "push",
+                    "endprepend" => "prepend",
+                    "endPushOnce" => "pushonce",
+                    _ => "prependonce",
+                };
+                if !matches!(self.stack.last(), Some((kind, _)) if *kind == expected) {
+                    return Err(error(name, source, i, &format!("unexpected @{dir}")));
+                }
+                self.stack.pop();
+                let (value, id, kind) = self.pushes.pop().expect("push stack matches directives");
+                let function = if kind.starts_with("prepend") {
+                    "__sword_prepend"
+                } else {
+                    "__sword_push"
+                };
+                self.out.push_str(&format!("{{% endset %}}{{% set __sword_result_{id} = {function}(\"{value}\", __sword_push_{id}) %}}"));
+                if kind.ends_with("once") {
+                    self.out.push_str("{% endif %}");
                 }
             }
-            "endpush" => {
-                if !matches!(self.stack.pop(), Some(("push", _))) {
-                    return Err(error(name, source, i, "unexpected @endpush"));
+            "stack" => {
+                let parts = arguments(&mut end)?;
+                match parts.as_slice() {
+                    [only] => {
+                        let stack = literal(only, "stack name", &[])?;
+                        self.out
+                            .push_str(&format!("{{{{ __sword_stack(\"{stack}\") }}}}"));
+                    }
+                    [first, default] => {
+                        let stack = literal(first, "stack name", &[])?;
+                        let default = default.trim();
+                        let text = default
+                            .strip_prefix('\'')
+                            .and_then(|rest| rest.strip_suffix('\''))
+                            .or_else(|| {
+                                default
+                                    .strip_prefix('"')
+                                    .and_then(|rest| rest.strip_suffix('"'))
+                            })
+                            .ok_or_else(|| {
+                                error(
+                                    name,
+                                    source,
+                                    i,
+                                    "the @stack default must be a quoted literal",
+                                )
+                            })?;
+                        let encoded = serde_json::to_string(text)
+                            .expect("string serialization is infallible");
+                        self.out
+                            .push_str(&format!("{{{{ __sword_stack(\"{stack}\", {encoded}) }}}}"));
+                    }
+                    _ => {
+                        return Err(error(
+                            name,
+                            source,
+                            i,
+                            "expected @stack('name') or @stack('name', 'default')",
+                        ));
+                    }
                 }
-                let (value, id) = self.pushes.pop().expect("push stack matches directives");
-                self.out.push_str(&format!("{{% endset %}}{{% set __sword_result_{id} = __sword_push(\"{value}\", __sword_push_{id}) %}}"));
             }
             "once" => {
-                if source[end..].trim_start().starts_with('(') {
-                    return Err(error(name, source, i, "@once arguments are not supported"));
-                }
+                let test = if d.has_args {
+                    let parts = arguments(&mut end)?;
+                    match parts.as_slice() {
+                        [key] => format!(
+                            "__sword_once_key(\"{}\")",
+                            literal(key, "once key", &['.', ':'])?
+                        ),
+                        _ => return Err(error(name, source, i, "expected @once or @once('key')")),
+                    }
+                } else {
+                    format!("__sword_once({i})")
+                };
                 self.stack.push(("once", false));
-                self.out.push_str(&format!("{{% if __sword_once({i}) %}}"));
+                self.out.push_str(&format!("{{% if {test} %}}"));
             }
             "endonce" => {
                 if !matches!(self.stack.pop(), Some(("once", _))) {

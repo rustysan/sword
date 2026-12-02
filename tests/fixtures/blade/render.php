@@ -57,6 +57,8 @@ $cases = [
     'includes' => ['title' => '<T>', 'name' => '<N>', 'on' => true, 'rows' => ['x' => 'one', 'y' => '<two>'], 'list' => ['a', '<b>'], 'blank' => []],
     'sections' => ['name' => '<N>', 'foot' => true, 'fallback' => '<fb>'],
     'sections-plain' => ['foot' => false, 'fallback' => 'fb'],
+    'stack-family' => [],
+    'stack-family-page' => [],
     'untaken' => ['show' => false],
     'layout' => ['customer' => '<Ada>'],
     'scope' => ['title' => 'Caller <title>'],

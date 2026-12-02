@@ -74,7 +74,6 @@ fn push_is_lazy_and_errors_preserve_original_location() {
 #[test]
 fn unmatched_directives_are_typed_syntax_errors() {
     for source in [
-        "@once(\"key\")x@endonce",
         "@endonce",
         "@endpush",
         "@once text",
