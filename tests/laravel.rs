@@ -163,3 +163,26 @@ async fn framework_finder_only_loads_taken_includes() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn bound_expression_errors_and_null_values_cross_the_laravel_boundary() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create();
+    app.scope(async || {
+        assert_eq!(
+            view("expr", data! { value => serde_json::Value::Null })
+                .render()
+                .unwrap()
+                .as_str()
+                .trim(),
+            "None| F"
+        );
+        assert!(view("expr", ()).render().is_err());
+    })
+    .await;
+}

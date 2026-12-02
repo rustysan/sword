@@ -55,6 +55,7 @@ pub(crate) fn render_with_loader(
     env.set_keep_trailing_newline(true);
     env.set_recursion_limit(1024);
     env.add_function("__sword_render_attributes", render_attributes);
+    env.add_function("__sword_require", require_value);
     env.add_global(
         "errors",
         Value::from_iter(std::iter::empty::<(String, Value)>()),
@@ -146,7 +147,12 @@ pub(crate) fn render_with_loader(
     env.add_template(name, &translated).map_err(&fail)?;
     let mut data = serde_json::to_value(data)?;
     if let Some(map) = data.as_object_mut() {
-        for key in ["__sword_enter", "__sword_exit", "__sword_render_attributes"] {
+        for key in [
+            "__sword_enter",
+            "__sword_exit",
+            "__sword_render_attributes",
+            "__sword_require",
+        ] {
             map.remove(key);
         }
     }
@@ -155,6 +161,17 @@ pub(crate) fn render_with_loader(
         .map_err(&fail)?
         .render(data)
         .map_err(fail)
+}
+
+fn require_value(value: Value) -> Result<Value, minijinja::Error> {
+    if value.is_undefined() {
+        Err(minijinja::Error::new(
+            minijinja::ErrorKind::UndefinedError,
+            "undefined value in bound component prop",
+        ))
+    } else {
+        Ok(value)
+    }
 }
 
 fn render_attributes(

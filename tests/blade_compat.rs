@@ -12,7 +12,7 @@ fn blade_reference_cases_match_byte_for_byte() {
     let sword = Sword::new(Config {
         roots: vec![base.join("sword")],
     });
-    let cases: [(&str, Value); 7] = [
+    let cases: [(&str, Value); 8] = [
         (
             "page",
             json!({"customer":"<Ada>","title":"Caller title","level":"urgent"}),
@@ -23,6 +23,10 @@ fn blade_reference_cases_match_byte_for_byte() {
         ("untaken", json!({"show":false})),
         ("layout", json!({"customer":"<Ada>"})),
         ("scope", json!({"title":"Caller <title>"})),
+        (
+            "expression-parity",
+            json!({"off":false,"nothing":null,"zero":0,"empty":"","items":[],"yes":true,"text":"hello","full":[1],"one":1}),
+        ),
     ];
     for (name, data) in cases {
         let actual = sword
@@ -31,5 +35,46 @@ fn blade_reference_cases_match_byte_for_byte() {
         let expected =
             std::fs::read_to_string(base.join("expected").join(format!("{name}.html"))).unwrap();
         assert_eq!(actual, expected, "case {name}");
+    }
+}
+
+#[test]
+fn zero_string_truthiness_is_an_intentional_blade_difference() {
+    let base = root();
+    let sword = Sword::new(Config {
+        roots: vec![base.join("sword")],
+    });
+    let actual = sword
+        .render("expression-zero-string", &json!({"value":"0"}))
+        .unwrap();
+    let blade = std::fs::read_to_string(base.join("expected/expression-zero-string.html")).unwrap();
+    assert_eq!(blade, "<b>F</b>");
+    assert_eq!(actual, "<b>T</b>");
+}
+
+#[test]
+fn object_truthiness_and_mixed_equality_are_intentional_blade_differences() {
+    let base = root();
+    let sword = Sword::new(Config {
+        roots: vec![base.join("sword")],
+    });
+    for (name, data, blade_expected, sword_expected) in [
+        (
+            "expression-empty-object",
+            json!({"value":{}}),
+            "<b>T</b>",
+            "<b>F</b>",
+        ),
+        (
+            "expression-mixed-equality",
+            json!({"one":1,"text":"1","nothing":null,"off":false}),
+            "<b>T</b><b>T</b>",
+            "<b>F</b><b>F</b>",
+        ),
+    ] {
+        let blade =
+            std::fs::read_to_string(base.join("expected").join(format!("{name}.html"))).unwrap();
+        assert_eq!(blade, blade_expected);
+        assert_eq!(sword.render(name, &data).unwrap(), sword_expected);
     }
 }

@@ -47,6 +47,10 @@ $cases = [
     'untaken' => ['show' => false],
     'layout' => ['customer' => '<Ada>'],
     'scope' => ['title' => 'Caller <title>'],
+    'expression-parity' => ['off' => false, 'nothing' => null, 'zero' => 0, 'empty' => '', 'items' => [], 'yes' => true, 'text' => 'hello', 'full' => [1], 'one' => 1],
+    'expression-zero-string' => ['value' => '0'],
+    'expression-empty-object' => ['value' => (object) []],
+    'expression-mixed-equality' => ['one' => 1, 'text' => '1', 'nothing' => null, 'off' => false],
 ];
 foreach ($cases as $case => $data) {
     $html = $factory->make($case, $data)->render();

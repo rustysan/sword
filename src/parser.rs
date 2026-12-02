@@ -243,7 +243,7 @@ fn component_tag(
         let value = &source[value_start..i];
         let value = if bound {
             expression(name, source, value_start, value)?;
-            value.to_owned()
+            format!("__sword_require(({value}))")
         } else {
             serde_json::to_string(value)?
         };
