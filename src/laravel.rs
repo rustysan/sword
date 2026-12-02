@@ -43,13 +43,25 @@ impl Engine for SwordEngine {
                     })
             })
             .map_err(|error| {
-                let line = match &error {
-                    crate::Error::Syntax { line, .. } | crate::Error::Render { line, .. } => *line,
-                    _ => 1,
+                let (failed_name, line) = match &error {
+                    crate::Error::Syntax { template, line, .. }
+                    | crate::Error::Render { template, line, .. } => {
+                        (Some(template.as_str()), *line)
+                    }
+                    _ => (None, 1),
                 };
-                TemplateError::new(error.to_string(), template.path())
+                let dependency = failed_name
+                    .filter(|name| *name != template.name())
+                    .and_then(|name| template.finder().find_with(name, &["sword.html"]).ok());
+                let path = dependency
+                    .as_ref()
+                    .map_or_else(|| template.path().to_path_buf(), |file| file.path.clone());
+                let contents = dependency
+                    .and_then(|file| file.contents().ok())
+                    .unwrap_or_else(|| source.clone());
+                TemplateError::new(error.to_string(), path)
                     .line(line)
-                    .contents(source.clone())
+                    .contents(contents)
                     .caused_by(error)
             })?;
         Ok(Html::raw(rendered))

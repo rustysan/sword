@@ -410,6 +410,24 @@ fn attribute_expression(
     )))
 }
 
+// Keep backend line numbers aligned without adding rendered whitespace: line breaks
+// removed by translation are inserted inside the emitted template tag.
+fn preserve_lines(source: &str, from: usize, to: usize, output: &mut String, output_from: usize) {
+    let original = source[from..to].bytes().filter(|b| *b == b'\n').count();
+    let emitted = output[output_from..]
+        .bytes()
+        .filter(|b| *b == b'\n')
+        .count();
+    if original <= emitted {
+        return;
+    }
+    let segment = &output[output_from..];
+    let insertion = segment.rfind("%}").or_else(|| segment.rfind("}}"));
+    if let Some(insertion) = insertion {
+        output.insert_str(output_from + insertion, &"\n".repeat(original - emitted));
+    }
+}
+
 pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>), Error> {
     let mut dependencies = Vec::new();
     let mut out = String::new();
@@ -417,6 +435,8 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
     let mut components: Vec<(String, bool)> = Vec::new();
     let mut i = 0;
     while i < source.len() {
+        let input_start = i;
+        let output_start = out.len();
         let rest = &source[i..];
         if rest.starts_with("{{--") {
             let end = rest
@@ -429,6 +449,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                 }
             }
             i += end;
+            preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         if rest.starts_with("<x-slot") {
@@ -473,6 +494,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
             }
             out.push_str(&format!("{{% endset %}}{{% set __sword_slot = (__sword_slot ~ slot)|safe %}}{{% set {slot} %}}"));
             i += end + 1;
+            preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         if rest.starts_with("</x-slot>") {
@@ -482,6 +504,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
             }
             out.push_str("{% endset %}{% set slot %}");
             i += "</x-slot>".len();
+            preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         if let Some(closing) = rest.strip_prefix("</x-") {
@@ -496,6 +519,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                 _ => return Err(error(name, source, i, "mismatched component closing tag")),
             }
             i += end + 5;
+            preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         if rest.starts_with("<x-") {
@@ -506,6 +530,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
             }
             out.push_str(&compiled);
             i = end;
+            preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         if rest.starts_with("{{") {
@@ -540,6 +565,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                 out.push_str(&rest[..end + 2]);
             }
             i += end + 2;
+            preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         if rest.starts_with("{%") || rest.starts_with("{#") {
@@ -553,6 +579,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
         if rest.starts_with("@@") {
             out.push('@');
             i += 2;
+            preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         if let Some(stripped) = rest.strip_prefix('@') {
@@ -706,15 +733,18 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                 _ => {
                     out.push('@');
                     i += 1;
-                    continue;
+                    preserve_lines(source, input_start, i, &mut out, output_start);
+            continue;
                 }
             }
             i = end;
+            preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         let ch = rest.chars().next().expect("nonempty");
         out.push(ch);
         i += ch.len_utf8();
+        preserve_lines(source, input_start, i, &mut out, output_start);
     }
     if !components.is_empty() {
         return Err(error(name, source, source.len(), "unclosed component tag"));

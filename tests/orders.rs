@@ -254,3 +254,29 @@ fn invalid_attribute_names_are_not_rendered_as_trusted_markup() {
     );
     assert!(result.is_err());
 }
+
+#[test]
+fn backend_errors_keep_source_lines_after_multiline_directives() {
+    use rust_avel_sword::Error;
+    let source = "@foreach(\n  items as item\n)\n{{ item.missing }}\n@endforeach";
+    let error = Sword::default()
+        .render_source("orders", source, &json!({"items":[{}]}))
+        .unwrap_err();
+    assert!(matches!(error, Error::Render { line: 4, .. }), "{error}");
+}
+
+#[test]
+fn errors_in_includes_identify_the_dependency_and_original_line() {
+    use rust_avel_sword::{Config, Error};
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    let error = engine
+        .render_source("parent", "@include('orders.broken')", &json!({}))
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Syntax { ref template, line: 2, column: 1, .. } if template == "orders.broken")
+    );
+}
