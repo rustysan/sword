@@ -722,6 +722,7 @@ struct Translator<'a> {
     slot_names: Vec<String>,
     switches: Vec<Switch>,
     pushes: Vec<(String, usize, &'static str)>,
+    fragments: Vec<(String, usize)>,
     sections: Vec<(String, usize)>,
     components: Vec<(String, bool, String, usize, usize)>,
 }
@@ -737,6 +738,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
         slot_names: Vec::new(),
         switches: Vec::new(),
         pushes: Vec::new(),
+        fragments: Vec::new(),
         sections: Vec::new(),
         components: Vec::new(),
     }
@@ -1115,6 +1117,8 @@ impl<'a> Translator<'a> {
             }
             "props" | "error" | "enderror" | "csrf" | "method" => self.forms(d)?,
             "extends" => self.layout(d)?,
+            "fragment" if d.has_args => self.fragment(d)?,
+            "endfragment" => self.fragment(d)?,
             "push" | "stack" | "endpush" | "once" | "endonce" | "endprepend" | "endPushOnce"
             | "endPrependOnce" => self.stacks(d)?,
             "prepend" | "pushOnce" | "prependOnce" if d.has_args => self.stacks(d)?,
@@ -1809,6 +1813,53 @@ impl<'a> Translator<'a> {
         let value = view_name(name, source, i, arg)?;
         let (line, column) = line_column(source, i);
         self.out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\", {line}, {column}) %}}{{% extends \"{value}\" %}}"));
+        Ok(end)
+    }
+
+    /// `@fragment('name')` ... `@endfragment` prints its body in place and also records it,
+    /// so a caller can ask for the fragment alone.
+    fn fragment(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        if dir == "fragment" {
+            let (arg, next) = argument(name, source, end)?;
+            end = next;
+            let literal = arg.trim();
+            let quoted = literal.len() >= 2
+                && ((literal.starts_with('\'') && literal.ends_with('\''))
+                    || (literal.starts_with('"') && literal.ends_with('"')));
+            let value = if quoted {
+                &literal[1..literal.len() - 1]
+            } else {
+                ""
+            };
+            if !quoted {
+                return Err(error(name, source, i, "expected a quoted fragment name"));
+            }
+            if value.is_empty()
+                || !value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                return Err(error(name, source, i, "invalid fragment name"));
+            }
+            self.stack.push(("fragment", false));
+            self.fragments.push((value.to_owned(), i));
+            self.out
+                .push_str(&format!("{{% set __sword_fragment_{i} %}}"));
+        } else {
+            if !matches!(self.stack.last(), Some(("fragment", _))) {
+                return Err(error(name, source, i, "unexpected @endfragment"));
+            }
+            self.stack.pop();
+            let (value, id) = self
+                .fragments
+                .pop()
+                .expect("fragment stack matches directives");
+            self.out.push_str(&format!(
+                "{{% endset %}}{{{{ __sword_fragment(\"{value}\", __sword_fragment_{id}) }}}}"
+            ));
+        }
         Ok(end)
     }
 

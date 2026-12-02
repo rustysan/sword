@@ -28,9 +28,9 @@ struct SwordEngine;
 impl Engine for SwordEngine {
     fn render(&self, template: &Template<'_>) -> laravel::Result<Html> {
         let source = template.source()?;
-        if template.block().is_some() || template.is_plain_text() {
+        if template.is_plain_text() {
             return Err(TemplateError::new(
-                "Sword does not support fragments or plain text",
+                "Sword does not support plain-text rendering",
                 template.path(),
             )
             .into());
@@ -52,39 +52,38 @@ impl Engine for SwordEngine {
         let span = tracing::debug_span!("sword.render", view = template.name(), source = "laravel");
         let _entered = span.enter();
         let started = std::time::Instant::now();
-        let rendered = crate::backend::render_with_loader(
-            template.name(),
-            &source,
-            &data,
-            Some(template.path().to_path_buf()),
-            cache,
-            &trusted,
-            move |name| {
-                let file = match finder.find_with(name, &["sword.html"]) {
-                    Ok(file) => file,
-                    // A missing view is an answer, not a failure: `@includeIf` and
-                    // `@includeFirst` ask for it, and a plain `@include` reports it.
-                    Err(laravel::view::ViewError::NotFound { .. }) => return Ok(None),
-                    Err(e) => {
-                        return Err(minijinja::Error::new(
-                            minijinja::ErrorKind::TemplateNotFound,
-                            e.to_string(),
-                        ));
-                    }
-                };
-                let path = file.path.clone();
-                file.contents()
-                    .map(|source| {
-                        Some(crate::backend::TemplateSource {
-                            text: source.into_owned(),
-                            path: Some(path),
-                        })
+        let job = crate::backend::Job {
+            name: template.name(),
+            source: &source,
+            root_path: Some(template.path().to_path_buf()),
+            trusted: &trusted,
+            fragment: template.block(),
+        };
+        let rendered = crate::backend::render_with_loader(job, &data, cache, move |name| {
+            let file = match finder.find_with(name, &["sword.html"]) {
+                Ok(file) => file,
+                // A missing view is an answer, not a failure: `@includeIf` and
+                // `@includeFirst` ask for it, and a plain `@include` reports it.
+                Err(laravel::view::ViewError::NotFound { .. }) => return Ok(None),
+                Err(e) => {
+                    return Err(minijinja::Error::new(
+                        minijinja::ErrorKind::TemplateNotFound,
+                        e.to_string(),
+                    ));
+                }
+            };
+            let path = file.path.clone();
+            file.contents()
+                .map(|source| {
+                    Some(crate::backend::TemplateSource {
+                        text: source.into_owned(),
+                        path: Some(path),
                     })
-                    .map_err(|e| {
-                        minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, e.to_string())
-                    })
-            },
-        )
+                })
+                .map_err(|e| {
+                    minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, e.to_string())
+                })
+        })
         .inspect(|html| crate::record_success(html, started))
         .inspect_err(|error| crate::record_failure(error, started))
         .map_err(|error| {

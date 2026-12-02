@@ -29,6 +29,9 @@ pub enum Error {
     /// A backend error whose original line is unavailable.
     #[error("{template}: {message}")]
     RenderUnlocated { template: String, message: String },
+    /// The render succeeded but never reached an `@fragment` with the requested name.
+    #[error("{template}: fragment `{fragment}` was not rendered")]
+    FragmentNotFound { template: String, fragment: String },
     #[error("template dependency cycle: {0}")]
     Cycle(String),
     #[error("template dependency depth exceeds 64 at {0}")]
@@ -49,6 +52,7 @@ impl Error {
             Error::Io { .. } => "io",
             Error::Syntax { .. } => "syntax",
             Error::Render { .. } | Error::RenderUnlocated { .. } => "render",
+            Error::FragmentNotFound { .. } => "fragment_not_found",
             Error::Cycle(_) => "cycle",
             Error::DependencyDepth(_) => "dependency_depth",
             Error::Number(_) | Error::Data(_) => "data",

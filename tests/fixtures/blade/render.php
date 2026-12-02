@@ -59,6 +59,7 @@ $cases = [
     'sections-plain' => ['foot' => false, 'fallback' => 'fb'],
     'stack-family' => [],
     'stack-family-page' => [],
+    'fragments' => ['items' => ['<a>', 'b'], 'name' => '<N>'],
     'untaken' => ['show' => false],
     'layout' => ['customer' => '<Ada>'],
     'scope' => ['title' => 'Caller <title>'],
@@ -70,4 +71,9 @@ $cases = [
 foreach ($cases as $case => $data) {
     $html = $factory->make($case, $data)->render();
     file_put_contents(__DIR__.'/expected/'.$case.'.html', $html);
+}
+
+foreach (['list', 'card', 'inner', 'repeat'] as $fragment) {
+    $html = $factory->make('fragments', $cases['fragments'])->fragment($fragment);
+    file_put_contents(__DIR__.'/expected/fragments-'.$fragment.'.html', $html);
 }

@@ -418,18 +418,34 @@ async fn with_html_markup_is_not_escaped_and_other_values_still_are() {
 }
 
 #[tokio::test]
-async fn fragments_and_plain_text_are_rejected_with_a_template_error() {
+async fn fragments_render_alone_and_missing_ones_are_template_errors() {
     let app = fixture_app();
-    let message = app
+    let (alone, whole, message) = app
         .scope(async || {
-            view("shared", data! { name => "x" })
-                .fragment("results")
+            let alone = view("fragment-page", data! { name => "<Ada>" })
+                .fragment("card")
+                .render()
+                .unwrap()
+                .into_string();
+            let whole = view("fragment-page", data! { name => "<Ada>" })
+                .fragment_if(false, "card")
+                .render()
+                .unwrap()
+                .into_string();
+            let message = view("fragment-page", data! { name => "<Ada>" })
+                .fragment("absent")
                 .render()
                 .unwrap_err()
-                .to_string()
+                .to_string();
+            (alone, whole, message)
         })
         .await;
-    assert!(message.contains("does not support fragments"), "{message}");
+    assert_eq!(alone, "<b>&lt;Ada&gt;</b>");
+    assert_eq!(whole, "<h1>Page</h1><b>&lt;Ada&gt;</b>");
+    assert!(
+        message.contains("fragment `absent` was not rendered"),
+        "{message}"
+    );
 }
 
 #[tokio::test]

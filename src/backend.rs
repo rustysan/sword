@@ -3,16 +3,25 @@ use minijinja::{AutoEscape, Environment, UndefinedBehavior, Value};
 use serde::Serialize;
 use std::sync::Arc;
 
+/// What to render: one template, and optionally only one of its fragments.
+pub(crate) struct Job<'a> {
+    pub name: &'a str,
+    pub source: &'a str,
+    pub root_path: Option<std::path::PathBuf>,
+    /// View data names whose string values are trusted markup.
+    pub trusted: &'a [String],
+    /// Return only this `@fragment` instead of the whole page.
+    pub fragment: Option<&'a str>,
+}
+
 pub(crate) fn render(
-    name: &str,
-    source: &str,
+    job: Job<'_>,
     data: &impl Serialize,
     roots: &[std::path::PathBuf],
-    root_path: Option<std::path::PathBuf>,
     cache: Arc<Cache>,
 ) -> Result<String, Error> {
     let roots = roots.to_vec();
-    render_with_loader(name, source, data, root_path, cache, &[], move |name| {
+    render_with_loader(job, data, cache, move |name| {
         if !crate::valid_name(name) {
             return Err(minijinja::Error::new(
                 minijinja::ErrorKind::InvalidOperation,
@@ -43,21 +52,26 @@ pub(crate) fn render(
 }
 
 pub(crate) fn render_with_loader(
-    name: &str,
-    source: &str,
+    job: Job<'_>,
     data: &impl Serialize,
-    root_path: Option<std::path::PathBuf>,
     cache: Arc<Cache>,
-    trusted: &[String],
     loader: impl Fn(&str) -> Result<Option<TemplateSource>, minijinja::Error> + Send + Sync + 'static,
 ) -> Result<String, Error> {
     use std::sync::{Arc, Mutex};
+    let Job {
+        name,
+        source,
+        root_path,
+        trusted,
+        fragment,
+    } = job;
     struct Runtime {
         active: Vec<Frame>,
         failure: Option<Error>,
         maps: std::collections::HashMap<String, MappedTemplate>,
         stacks: std::collections::HashMap<String, Vec<(usize, String)>>,
         sections: std::collections::HashMap<String, String>,
+        fragments: std::collections::HashMap<String, String>,
         once: std::collections::HashSet<(String, usize)>,
         once_keys: std::collections::HashSet<String>,
         prepends: std::collections::HashMap<String, Vec<(usize, String)>>,
@@ -87,6 +101,7 @@ pub(crate) fn render_with_loader(
         maps,
         stacks: Default::default(),
         sections: Default::default(),
+        fragments: Default::default(),
         once: Default::default(),
         once_keys: Default::default(),
         prepends: Default::default(),
@@ -210,6 +225,17 @@ pub(crate) fn render_with_loader(
         }
         depth
     }
+    let capturing = Arc::clone(&state);
+    env.add_function(
+        "__sword_fragment",
+        move |name: String, content: String| -> Result<Value, minijinja::Error> {
+            // The fragment also stays in the page. A repeated name keeps the last capture.
+            lock_state(&capturing)?
+                .fragments
+                .insert(name, content.clone());
+            Ok(Value::from_safe_string(content))
+        },
+    );
     let pushing = Arc::clone(&state);
     env.add_function(
         "__sword_push",
@@ -430,10 +456,22 @@ pub(crate) fn render_with_loader(
         map.retain(|key, _| key == "__sword_csrf" || !key.starts_with("__sword_"));
     }
     let data = top_level_value(data, trusted)?;
-    env.get_template(name)
+    let page = env
+        .get_template(name)
         .map_err(&fail)?
         .render(data)
-        .map_err(fail)
+        .map_err(&fail)?;
+    let Some(wanted) = fragment else {
+        return Ok(page);
+    };
+    let captured = state
+        .lock()
+        .ok()
+        .and_then(|mut state| state.fragments.remove(wanted));
+    captured.ok_or_else(|| Error::FragmentNotFound {
+        template: name.to_owned(),
+        fragment: wanted.to_owned(),
+    })
 }
 
 fn annotate_syntax_path(mut error: Error, path: Option<&std::path::Path>) -> Error {

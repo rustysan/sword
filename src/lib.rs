@@ -41,17 +41,41 @@ impl Sword {
         source: &str,
         data: &impl Serialize,
     ) -> Result<String, Error> {
+        self.render_source_inner(name, source, None, data)
+    }
+    /// Render a source string and return only the named `@fragment`.
+    ///
+    /// The whole template still runs, so layouts, sections, and stacks have their usual
+    /// effects; only the captured fragment is returned. If the same fragment name is
+    /// rendered more than once, the last capture is returned. A name that never rendered
+    /// is [`Error::FragmentNotFound`].
+    pub fn render_source_fragment(
+        &self,
+        name: &str,
+        source: &str,
+        fragment: &str,
+        data: &impl Serialize,
+    ) -> Result<String, Error> {
+        self.render_source_inner(name, source, Some(fragment), data)
+    }
+    fn render_source_inner(
+        &self,
+        name: &str,
+        source: &str,
+        fragment: Option<&str>,
+        data: &impl Serialize,
+    ) -> Result<String, Error> {
         let span = tracing::debug_span!("sword.render", view = name, source = "string");
         let _entered = span.enter();
         let started = std::time::Instant::now();
-        let result = backend::render(
+        let job = backend::Job {
             name,
             source,
-            data,
-            self.config.roots(),
-            None,
-            self.cache.clone(),
-        );
+            root_path: None,
+            trusted: &[],
+            fragment,
+        };
+        let result = backend::render(job, data, self.config.roots(), self.cache.clone());
         record_outcome(&result, started);
         result
     }
@@ -61,15 +85,38 @@ impl Sword {
     /// on a blocking thread, for example with `tokio::task::spawn_blocking`; `Sword` is
     /// cheap to clone and is `Send + Sync`.
     pub fn render(&self, name: &str, data: &impl Serialize) -> Result<String, Error> {
+        self.render_view(name, None, data)
+    }
+    /// Resolve a view and return only the named `@fragment`; see
+    /// [`Sword::render_source_fragment`].
+    pub fn render_fragment(
+        &self,
+        name: &str,
+        fragment: &str,
+        data: &impl Serialize,
+    ) -> Result<String, Error> {
+        self.render_view(name, Some(fragment), data)
+    }
+    fn render_view(
+        &self,
+        name: &str,
+        fragment: Option<&str>,
+        data: &impl Serialize,
+    ) -> Result<String, Error> {
         let span = tracing::debug_span!("sword.render", view = name, source = "file");
         let _entered = span.enter();
         let started = std::time::Instant::now();
-        let result = self.render_file(name, data);
+        let result = self.render_file(name, fragment, data);
         record_outcome(&result, started);
         result
     }
 
-    fn render_file(&self, name: &str, data: &impl Serialize) -> Result<String, Error> {
+    fn render_file(
+        &self,
+        name: &str,
+        fragment: Option<&str>,
+        data: &impl Serialize,
+    ) -> Result<String, Error> {
         if !valid_name(name) {
             return Err(Error::InvalidName(name.into()));
         }
@@ -78,14 +125,14 @@ impl Sword {
             let path = root.join(&relative);
             match std::fs::read_to_string(&path) {
                 Ok(source) => {
-                    return backend::render(
+                    let job = backend::Job {
                         name,
-                        &source,
-                        data,
-                        self.config.roots(),
-                        Some(path),
-                        self.cache.clone(),
-                    );
+                        source: &source,
+                        root_path: Some(path),
+                        trusted: &[],
+                        fragment,
+                    };
+                    return backend::render(job, data, self.config.roots(), self.cache.clone());
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(source) => return Err(Error::Io { path, source }),

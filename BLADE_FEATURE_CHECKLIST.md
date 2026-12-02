@@ -72,7 +72,7 @@ Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` re
 - [x] **Supported:** `@pushOnce('stack')` / `@endPushOnce` and `@pushOnce('stack', 'key')`. A skipped block never evaluates its body.
 - [x] **Supported:** `@prependOnce('stack')` / `@endPrependOnce`, with the same keys as `@pushOnce`.
 - [x] **Supported:** `@once` / `@endonce` runs each block once per render, keyed by template and position. `@once('key')` shares one key across the whole render; keys are quoted literals (letters, digits, `_`, `-`, `.`, `:`) rather than expressions.
-- [ ] **Not supported:** `@fragment` / `@endfragment` and independent fragment rendering.
+- [x] **Supported:** `@fragment('name')` / `@endfragment` prints its body in place, as in Blade, and records it. `Sword::render_fragment` and `render_source_fragment` return one fragment, and with the `laravel` feature `View::fragment` / `fragment_if` do the same. The whole template still runs, so layouts, sections and stacks take effect and an error elsewhere still fails the request. A repeated name keeps its last capture, and a fragment that never ran is `Error::FragmentNotFound`.
 
 ```html
 @once

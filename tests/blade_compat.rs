@@ -15,7 +15,7 @@ fn blade_reference_cases_match_byte_for_byte() {
             .build()
             .unwrap(),
     );
-    let cases: [(&str, Value); 23] = [
+    let cases: [(&str, Value); 24] = [
         (
             "page",
             json!({"customer":"<Ada>","title":"Caller title","level":"urgent"}),
@@ -43,6 +43,7 @@ fn blade_reference_cases_match_byte_for_byte() {
         ("overrides", json!({"level":"warning"})),
         ("attributes", json!({"id":"caller\"<&"})),
         ("untaken", json!({"show":false})),
+        ("fragments", json!({"items":["<a>","b"],"name":"<N>"})),
         ("stack-family", json!({})),
         ("stack-family-page", json!({})),
         (
@@ -115,5 +116,26 @@ fn object_truthiness_and_mixed_equality_are_intentional_blade_differences() {
             std::fs::read_to_string(base.join("expected").join(format!("{name}.html"))).unwrap();
         assert_eq!(blade, blade_expected);
         assert_eq!(sword.render(name, &data).unwrap(), sword_expected);
+    }
+}
+
+#[test]
+fn fragments_match_blade_byte_for_byte() {
+    let base = root();
+    let sword = Sword::new(
+        Config::builder()
+            .roots(vec![base.join("sword")])
+            .build()
+            .unwrap(),
+    );
+    let data = json!({"items":["<a>","b"],"name":"<N>"});
+    for fragment in ["list", "card", "inner", "repeat"] {
+        let actual = sword.render_fragment("fragments", fragment, &data).unwrap();
+        let expected = std::fs::read_to_string(
+            base.join("expected")
+                .join(format!("fragments-{fragment}.html")),
+        )
+        .unwrap();
+        assert_eq!(actual, expected, "fragment {fragment}");
     }
 }
