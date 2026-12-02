@@ -128,10 +128,129 @@ fn expression(name: &str, source: &str, pos: usize, value: &str) -> Result<(), E
     Ok(())
 }
 
+fn component_tag(
+    name: &str,
+    source: &str,
+    start: usize,
+) -> Result<(String, String, usize, bool), Error> {
+    let bytes = source.as_bytes();
+    let mut i = start + 3; // <x-
+    let tag_start = i;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'.' | b'_'))
+    {
+        i += 1;
+    }
+    let tag = &source[tag_start..i];
+    if tag.is_empty() || !crate::valid_name(tag) {
+        return Err(error(name, source, start, "invalid component name"));
+    }
+    let mut props = Vec::new();
+    let mut paired = false;
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if source[i..].starts_with("/>") {
+            i += 2;
+            break;
+        }
+        if i < bytes.len() && bytes[i] == b'>' {
+            i += 1;
+            paired = true;
+            break;
+        }
+        if i >= bytes.len() {
+            return Err(error(name, source, i, "unclosed component tag"));
+        }
+        let bound = bytes[i] == b':';
+        if bound {
+            i += 1;
+        }
+        let prop_start = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-'))
+        {
+            i += 1;
+        }
+        let prop = source[prop_start..i].replace('-', "_");
+        if prop.is_empty()
+            || prop.as_bytes()[0].is_ascii_digit()
+            || prop == "slot"
+            || prop.starts_with("__sword")
+            || !seen.insert(prop.clone())
+        {
+            return Err(error(
+                name,
+                source,
+                prop_start,
+                "invalid or duplicate component prop",
+            ));
+        }
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes.get(i) != Some(&b'=') {
+            return Err(error(
+                name,
+                source,
+                i,
+                "component props require quoted values",
+            ));
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let quote = *bytes
+            .get(i)
+            .ok_or_else(|| error(name, source, i, "missing component prop value"))?;
+        if !matches!(quote, b'\'' | b'"') {
+            return Err(error(
+                name,
+                source,
+                i,
+                "component props require quoted values",
+            ));
+        }
+        i += 1;
+        let value_start = i;
+        while i < bytes.len() && bytes[i] != quote {
+            i += 1;
+        }
+        if i == bytes.len() {
+            return Err(error(name, source, value_start, "unclosed component prop"));
+        }
+        let value = &source[value_start..i];
+        let value = if bound {
+            expression(name, source, value_start, value)?;
+            value.to_owned()
+        } else {
+            serde_json::to_string(value)?
+        };
+        props.push(format!("{prop} = {value}"));
+        i += 1;
+    }
+    let component_name = format!("components.{tag}");
+    let compiled = if paired {
+        props.push("__sword_slot = \"\"".to_owned());
+        format!("{{% with {} %}}{{% set slot %}}", props.join(", "))
+    } else {
+        props.push("slot = \"\"".to_owned());
+        format!(
+            "{{% with {} %}}{{% include \"{component_name}\" %}}{{% endwith %}}",
+            props.join(", ")
+        )
+    };
+    Ok((compiled, component_name, i, paired))
+}
+
 pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>), Error> {
     let mut dependencies = Vec::new();
     let mut out = String::new();
     let mut stack: Vec<(&str, bool)> = Vec::new();
+    let mut components: Vec<(String, bool)> = Vec::new();
     let mut i = 0;
     while i < source.len() {
         let rest = &source[i..];
@@ -146,6 +265,83 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                 }
             }
             i += end;
+            continue;
+        }
+        if rest.starts_with("<x-slot") {
+            let end = rest
+                .find('>')
+                .ok_or_else(|| error(name, source, i, "unclosed slot tag"))?;
+            let tag = rest[..=end].trim();
+            let value = tag
+                .strip_prefix("<x-slot")
+                .and_then(|v| v.strip_suffix('>'))
+                .unwrap_or("")
+                .trim();
+            let value = value
+                .strip_prefix("name=")
+                .ok_or_else(|| error(name, source, i, "slot requires a name"))?
+                .trim();
+            if value.len() < 2
+                || !((value.starts_with('\'') && value.ends_with('\''))
+                    || (value.starts_with('"') && value.ends_with('"')))
+            {
+                return Err(error(name, source, i, "slot name must be quoted"));
+            }
+            let slot = &value[1..value.len() - 1];
+            if slot.is_empty()
+                || slot == "slot"
+                || slot.starts_with("__sword")
+                || !slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                || slot.as_bytes()[0].is_ascii_digit()
+            {
+                return Err(error(name, source, i, "invalid slot name"));
+            }
+            match components.last_mut() {
+                Some((_, active)) if !*active => *active = true,
+                _ => {
+                    return Err(error(
+                        name,
+                        source,
+                        i,
+                        "slot outside a component or nested directly in a slot",
+                    ));
+                }
+            }
+            out.push_str(&format!("{{% endset %}}{{% set __sword_slot = (__sword_slot ~ slot)|safe %}}{{% set {slot} %}}"));
+            i += end + 1;
+            continue;
+        }
+        if rest.starts_with("</x-slot>") {
+            match components.last_mut() {
+                Some((_, active)) if *active => *active = false,
+                _ => return Err(error(name, source, i, "unexpected slot closing tag")),
+            }
+            out.push_str("{% endset %}{% set slot %}");
+            i += "</x-slot>".len();
+            continue;
+        }
+        if let Some(closing) = rest.strip_prefix("</x-") {
+            let end = closing
+                .find('>')
+                .ok_or_else(|| error(name, source, i, "unclosed component closing tag"))?;
+            let tag = &closing[..end];
+            match components.pop() {
+                Some((component, false)) if component == format!("components.{tag}") => {
+                    out.push_str(&format!("{{% endset %}}{{% set slot = (__sword_slot ~ slot)|safe %}}{{% include \"{component}\" %}}{{% endwith %}}"));
+                }
+                _ => return Err(error(name, source, i, "mismatched component closing tag")),
+            }
+            i += end + 5;
+            continue;
+        }
+        if rest.starts_with("<x-") {
+            let (compiled, component, end, paired) = component_tag(name, source, i)?;
+            dependencies.push(component.clone());
+            if paired {
+                components.push((component, false));
+            }
+            out.push_str(&compiled);
+            i = end;
             continue;
         }
         if rest.starts_with("{{") {
@@ -346,6 +542,9 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
         let ch = rest.chars().next().expect("nonempty");
         out.push(ch);
         i += ch.len_utf8();
+    }
+    if !components.is_empty() {
+        return Err(error(name, source, source.len(), "unclosed component tag"));
     }
     if !stack.is_empty() {
         return Err(error(name, source, source.len(), "unclosed directive"));

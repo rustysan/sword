@@ -113,3 +113,26 @@ async fn included_views_use_laravel_finder() {
         .await;
     assert_eq!(html.trim(), "<section>&lt;Ada&gt;\n</section>");
 }
+
+#[tokio::test]
+async fn component_views_use_laravels_finder() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create();
+    let html = app
+        .scope(async || {
+            view("card-page", data! { name => "<Ada>" })
+                .render()
+                .unwrap()
+                .into_string()
+        })
+        .await;
+    assert_eq!(
+        html.trim(),
+        "<article><h2>Welcome</h2><p>&lt;Ada&gt;</p></article>"
+    );
+}

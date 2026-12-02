@@ -152,3 +152,56 @@ fn cyclic_dependencies_return_a_cycle_error() {
     let error = engine.render("cycles.a", &json!({})).unwrap_err();
     assert!(matches!(error, Error::Cycle(ref path) if path == "cycles.a -> cycles.b -> cycles.a"));
 }
+
+#[test]
+fn self_closing_components_bind_and_escape_props() {
+    use rust_avel_sword::Config;
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    let html = engine.render_source("orders", "@foreach(orders as order)<x-order-row title=\"Recent & new\" :order=\"order\" />@endforeach", &json!({"orders":[{"reference":"<script>"}]})).unwrap();
+    assert_eq!(html, "<li title=\"Recent &amp; new\">&lt;script&gt;</li>\n");
+}
+
+#[test]
+fn paired_components_render_default_and_named_slots_as_markup() {
+    use rust_avel_sword::Config;
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    let source = "<x-layout title=\"Orders\"><b>Before {{ user }}</b><x-slot name=\"header\"><em>{{ user }}</em></x-slot><p>After</p></x-layout>";
+    let html = engine
+        .render_source("orders", source, &json!({"user":"<Ada>"}))
+        .unwrap();
+    assert_eq!(
+        html.trim(),
+        "<h1>Orders</h1><header><em>&lt;Ada&gt;</em></header><main><b>Before &lt;Ada&gt;</b><p>After</p></main>"
+    );
+}
+
+#[test]
+fn nested_components_inside_named_slots_keep_markup_and_escape_values() {
+    use rust_avel_sword::Config;
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    let source = "<x-layout title=\"Orders\"><x-slot name=\"header\"><x-order-row title=\"T\" :order=\"order\" /></x-slot>Body</x-layout>";
+    let html = engine
+        .render_source("nested", source, &json!({"order":{"reference":"<x>"}}))
+        .unwrap();
+    assert_eq!(
+        html.trim(),
+        "<h1>Orders</h1><header><li title=\"T\">&lt;x&gt;</li>\n</header><main>Body</main>"
+    );
+    assert!(
+        engine
+            .render_source("bad", "<x-layout></x-other>", &json!({}))
+            .is_err()
+    );
+}
