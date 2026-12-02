@@ -478,3 +478,15 @@ fn malformed_attribute_merge_lists_are_syntax_errors() {
         );
     }
 }
+
+#[test]
+fn csrf_without_a_token_explains_how_to_get_one() {
+    use rust_avel_sword::Error;
+    let error = Sword::default()
+        .render_source("form", "<form>\n@csrf\n</form>", &json!({}))
+        .unwrap_err();
+    assert!(matches!(error, Error::Render { line: 2, .. }), "{error}");
+    let message = error.to_string();
+    assert!(message.contains("@csrf needs a session token"), "{message}");
+    assert!(message.contains("__sword_csrf"), "{message}");
+}

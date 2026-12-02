@@ -8,6 +8,7 @@ license.workspace = true
 repository = "https://github.com/rust-avel/sword"
 readme = "README.md"
 publish = false
+rust-version = "1.95"
 
 [features]
 default = []
@@ -19,7 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, optional = true }
+laravel = { package = "laravel-rust", version = ">=0.1.0, <0.1.5", default-features = false, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }

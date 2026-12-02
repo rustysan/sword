@@ -89,7 +89,7 @@ Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` re
 - [x] **Supported:** `@props([...])` declares accepted props and defaults within Sword's component subset.
 - [ ] **Not supported:** `@aware([...])`.
 - [ ] **Not supported:** `@dynamicComponent`.
-- [x] **Supported:** `@csrf` uses the current Laravel session token through the adapter.
+- [x] **Supported:** `@csrf` uses the current Laravel session token through the adapter. It emits the hidden `_token` input with `autocomplete="off"`, as Blade does. Rendering outside a session fails with an error that says how to supply a token.
 - [x] **Supported:** `@method('PUT')` generates method spoofing input.
 - [x] **Supported:** `@error('field')` / `@enderror` exposes `message`; named bags such as `@error('email', 'login')` are also supported.
 - [x] **Supported:** `@class([...])` and `@style([...])` take quoted literals, each optionally followed by `=> condition`, and render a complete, escaped `class="..."` or `style="..."` attribute. Styles end with `;` and are space-separated, as in Blade. Component attribute merging is available through `attributes.merge(...)`.

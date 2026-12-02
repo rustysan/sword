@@ -29,6 +29,8 @@ Acceptance: test nesting, malformed directives, quoted text, source locations, a
 - [ ] Add `@prepend` / `@endprepend`, stack defaults, `@pushOnce`, `@prependOnce`, and explicit once keys. Establish ordering and key scope against Blade, including nested layouts and repeated components.
 - [ ] Design `@fragment` only after checking the Laravel Rust view engine's fragment hook. If the pinned version cannot expose fragments, implement standalone behavior where practical and document the adapter gap rather than claiming normal `view()` support.
 
+Laravel Rust facts for the fragment item (checked in `laravel-rust` 0.1.0 and 0.1.4, where the engine API is identical): `Template::block()` carries the requested fragment name, and an engine without blocks must fail with a `TemplateError`, which the adapter does today. A future adapter can render the whole template while capturing named fragments, as `__sword_section` does, then return only the requested one. `View::fragment` and `fragment_if` exist in 0.1.0.
+
 Acceptance: compare byte-for-byte Blade fixtures for evaluation order, empty and missing cases, and nested templates. Preserve lazy resolution, cycle and depth checks, per-render state, and original-source diagnostics.
 
 ## Milestone 3: Components and loop metadata
@@ -52,6 +54,8 @@ First inspect the bundled documentation and source of the pinned `laravel-rust` 
 - [ ] Investigate `@vite` using the host's actual asset API. Document development and production behavior and any missing hooks.
 - [ ] Evaluate `@inject` as a Rust-native, typed integration. Prefer resolving services in handlers or explicitly registered typed view data; do not introduce a PHP-style string service locator into the framework-neutral engine.
 - [ ] Evaluate `@dump` / `@dd` as development tooling only after defining output, production behavior, and how sensitive request data is excluded. Until then, use Rust debugging or logging.
+
+Known adapter gaps for this milestone, from the engine contract in `laravel-rust`: the `Template` already exposes `session()`, `old_input()`, `config()`, `debug()` and `finder()`, but the adapter uses none of them yet except the CSRF token. The framework's engine guide also expects helpers for vite, js, url, csrf, session values, `old_input` and `Attributes`; 0.1.4 adds `csp_nonce` and `View::with_status`. Trusted `View::with_html` markup is already shown unescaped. The adapter cache is process-wide (128 entries) and is not keyed by the application's `ViewFinder`; make it configurable through `Config` when the adapter gains options. Debug mode should re-read templates on every render. Only 0.1.4 bundles `docs/*.md`, so check helper APIs there.
 
 Acceptance: verify the normal Laravel `view()` path and standalone feature isolation. Add request-isolation and concurrent-render tests for request-derived data; document exact upstream limitations.
 

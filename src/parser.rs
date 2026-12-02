@@ -1081,7 +1081,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                     out.push_str("{% endwith %}{% endif %}");
                 }
                 "csrf" => out.push_str(
-                    "<input type=\"hidden\" name=\"_token\" value=\"{{ __sword_csrf }}\" autocomplete=\"off\">",
+                    "<input type=\"hidden\" name=\"_token\" value=\"{{ __sword_csrf_token(__sword_csrf) }}\" autocomplete=\"off\">",
                 ),
                 "method" => {
                     let (arg, next) = argument(name, source, end)?;

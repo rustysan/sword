@@ -28,12 +28,9 @@ struct SwordEngine;
 impl Engine for SwordEngine {
     fn render(&self, template: &Template<'_>) -> laravel::Result<Html> {
         let source = template.source()?;
-        if template.block().is_some()
-            || template.is_plain_text()
-            || !template.data_layers().markup.is_empty()
-        {
+        if template.block().is_some() || template.is_plain_text() {
             return Err(TemplateError::new(
-                "Sword does not support fragments, plain text, or trusted view markup",
+                "Sword does not support fragments or plain text",
                 template.path(),
             )
             .into());
@@ -45,6 +42,13 @@ impl Engine for SwordEngine {
         }
         let finder = template.finder().clone();
         let cache = cache();
+        // `View::with_html` markup arrives as strings in the merged data and must not be escaped.
+        let trusted: Vec<String> = template
+            .data_layers()
+            .markup
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
         let span = tracing::debug_span!("sword.render", view = template.name(), source = "laravel");
         let _entered = span.enter();
         let started = std::time::Instant::now();
@@ -54,6 +58,7 @@ impl Engine for SwordEngine {
             &data,
             Some(template.path().to_path_buf()),
             cache,
+            &trusted,
             move |name| {
                 let file = finder.find_with(name, &["sword.html"]).map_err(|e| {
                     minijinja::Error::new(minijinja::ErrorKind::TemplateNotFound, e.to_string())

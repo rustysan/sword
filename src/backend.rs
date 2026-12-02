@@ -12,7 +12,7 @@ pub(crate) fn render(
     cache: Arc<Cache>,
 ) -> Result<String, Error> {
     let roots = roots.to_vec();
-    render_with_loader(name, source, data, root_path, cache, move |name| {
+    render_with_loader(name, source, data, root_path, cache, &[], move |name| {
         if !crate::valid_name(name) {
             return Err(minijinja::Error::new(
                 minijinja::ErrorKind::InvalidOperation,
@@ -48,6 +48,7 @@ pub(crate) fn render_with_loader(
     data: &impl Serialize,
     root_path: Option<std::path::PathBuf>,
     cache: Arc<Cache>,
+    trusted: &[String],
     loader: impl Fn(&str) -> Result<Option<TemplateSource>, minijinja::Error> + Send + Sync + 'static,
 ) -> Result<String, Error> {
     use std::sync::{Arc, Mutex};
@@ -102,6 +103,7 @@ pub(crate) fn render_with_loader(
     };
     env.add_function("__sword_render_attributes", render_attributes);
     env.add_function("__sword_require", require_value);
+    env.add_function("__sword_csrf_token", csrf_token);
     env.add_global(
         "errors",
         Value::from_iter(std::iter::empty::<(String, Value)>()),
@@ -355,7 +357,7 @@ pub(crate) fn render_with_loader(
     if let Some(map) = data.as_object_mut() {
         map.retain(|key, _| key == "__sword_csrf" || !key.starts_with("__sword_"));
     }
-    let data = to_value(data)?;
+    let data = top_level_value(data, trusted)?;
     env.get_template(name)
         .map_err(&fail)?
         .render(data)
@@ -493,6 +495,35 @@ fn map_backend_error(
             template: template.to_owned(),
             message,
         }
+    }
+}
+
+/// Convert render data. Top-level string values named in `trusted` are markup the host
+/// marked as safe, so they are displayed without escaping.
+fn top_level_value(data: serde_json::Value, trusted: &[String]) -> Result<Value, Error> {
+    let serde_json::Value::Object(map) = data else {
+        return to_value(data);
+    };
+    let entries = map
+        .into_iter()
+        .map(|(key, value)| match value {
+            serde_json::Value::String(markup) if trusted.contains(&key) => {
+                Ok((key, Value::from_safe_string(markup)))
+            }
+            other => Ok((key, to_value(other)?)),
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(Value::from_iter(entries))
+}
+
+fn csrf_token(value: Value) -> Result<Value, minijinja::Error> {
+    if value.is_undefined() {
+        Err(minijinja::Error::new(
+            minijinja::ErrorKind::InvalidOperation,
+            "@csrf needs a session token: render through a route with a session, or supply `__sword_csrf` when rendering standalone",
+        ))
+    } else {
+        Ok(value)
     }
 }
 

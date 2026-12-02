@@ -391,3 +391,51 @@ async fn adapter_renders_emit_a_span_without_request_data() {
     assert!(seen.contains("bytes="), "{seen}");
     assert!(!seen.contains("REQUEST-SECRET"), "{seen}");
 }
+
+fn fixture_app() -> Application {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn with_html_markup_is_not_escaped_and_other_values_still_are() {
+    use laravel::view::Html;
+    let rendered = fixture_app()
+        .scope(async || {
+            view("markup", data! { plain => "<i>", safe => "<u>" })
+                .with_html("safe", Html::raw("<b>x</b>"))
+                .render()
+                .unwrap()
+                .into_string()
+        })
+        .await;
+    assert_eq!(rendered.trim(), "<b>x</b>|&lt;i&gt;");
+}
+
+#[tokio::test]
+async fn fragments_and_plain_text_are_rejected_with_a_template_error() {
+    let app = fixture_app();
+    let message = app
+        .scope(async || {
+            view("shared", data! { name => "x" })
+                .fragment("results")
+                .render()
+                .unwrap_err()
+                .to_string()
+        })
+        .await;
+    assert!(message.contains("does not support fragments"), "{message}");
+}
+
+#[tokio::test]
+async fn csrf_without_a_session_explains_how_to_get_one() {
+    let message = fixture_app()
+        .scope(async || view("form", ()).render().unwrap_err().to_string())
+        .await;
+    assert!(message.contains("@csrf needs a session token"), "{message}");
+}
