@@ -389,3 +389,19 @@ fn component_tags_require_a_letter_after_the_prefix() {
         source
     );
 }
+
+#[test]
+fn components_whose_names_start_with_slot_are_not_slots() {
+    use rust_avel_sword::Config;
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    assert_eq!(
+        engine
+            .render_source("page", "<x-slotted label=\"Hi\" />", &json!({}))
+            .unwrap(),
+        "<em>Hi</em>"
+    );
+}

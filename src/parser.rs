@@ -494,7 +494,11 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
             map.record(input_start, i, &out, output_start);
             continue;
         }
-        if rest.starts_with("<x-slot") {
+        // `<x-slotted>` is a component, so the slot tag name must end here.
+        if rest
+            .strip_prefix("<x-slot")
+            .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_whitespace() || c == '>'))
+        {
             let end = rest
                 .find('>')
                 .ok_or_else(|| error(name, source, i, "unclosed slot tag"))?;
