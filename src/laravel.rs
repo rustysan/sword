@@ -3,6 +3,19 @@ use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 use laravel::view::{Engine, Html, Template, TemplateError};
 
+static CACHE: std::sync::OnceLock<std::sync::Arc<crate::cache::Cache>> = std::sync::OnceLock::new();
+
+fn cache() -> std::sync::Arc<crate::cache::Cache> {
+    CACHE
+        .get_or_init(|| std::sync::Arc::new(crate::cache::Cache::new(128)))
+        .clone()
+}
+
+/// Return statistics for the Laravel adapter's shared in-memory cache.
+pub fn cache_stats() -> crate::CacheStats {
+    cache().stats()
+}
+
 /// Registers the Sword engine for `.sword.html` views.
 pub struct SwordServiceProvider;
 impl ServiceProvider for SwordServiceProvider {
@@ -31,11 +44,13 @@ impl Engine for SwordEngine {
             data.insert("__sword_csrf".into(), session.token().into());
         }
         let finder = template.finder().clone();
+        let cache = cache();
         let rendered = crate::backend::render_with_loader(
             template.name(),
             &source,
             &data,
             Some(template.path().to_path_buf()),
+            cache,
             move |name| {
                 let file = finder.find_with(name, &["sword.html"]).map_err(|e| {
                     minijinja::Error::new(minijinja::ErrorKind::TemplateNotFound, e.to_string())

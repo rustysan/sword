@@ -1,6 +1,7 @@
-use crate::{Error, parser};
+use crate::{Error, cache::Cache};
 use minijinja::{AutoEscape, Environment, UndefinedBehavior, Value};
 use serde::Serialize;
+use std::sync::Arc;
 
 pub(crate) fn render(
     name: &str,
@@ -8,9 +9,10 @@ pub(crate) fn render(
     data: &impl Serialize,
     roots: &[std::path::PathBuf],
     root_path: Option<std::path::PathBuf>,
+    cache: Arc<Cache>,
 ) -> Result<String, Error> {
     let roots = roots.to_vec();
-    render_with_loader(name, source, data, root_path, move |name| {
+    render_with_loader(name, source, data, root_path, cache, move |name| {
         if !crate::valid_name(name) {
             return Err(minijinja::Error::new(
                 minijinja::ErrorKind::InvalidOperation,
@@ -45,6 +47,7 @@ pub(crate) fn render_with_loader(
     source: &str,
     data: &impl Serialize,
     root_path: Option<std::path::PathBuf>,
+    cache: Arc<Cache>,
     loader: impl Fn(&str) -> Result<Option<TemplateSource>, minijinja::Error> + Send + Sync + 'static,
 ) -> Result<String, Error> {
     use std::sync::{Arc, Mutex};
@@ -56,8 +59,10 @@ pub(crate) fn render_with_loader(
         sections: std::collections::HashMap<String, String>,
         once: std::collections::HashSet<(String, usize)>,
     }
-    let translated = parser::translate(name, source)
+    let translated = cache
+        .translation(name, root_path.as_deref(), source)
         .map_err(|error| annotate_syntax_path(error, root_path.as_deref()))?;
+    let cache_path = root_path.clone();
     let mut maps = std::collections::HashMap::new();
     maps.insert(
         name.to_owned(),
@@ -78,12 +83,23 @@ pub(crate) fn render_with_loader(
         sections: Default::default(),
         once: Default::default(),
     }));
-    let mut env = Environment::new();
-    env.set_auto_escape_callback(|_| AutoEscape::Html);
-    env.set_debug(true);
-    env.set_undefined_behavior(UndefinedBehavior::Strict);
-    env.set_keep_trailing_newline(true);
-    env.set_recursion_limit(1024);
+    let mut env = if let Some(env) = cache.root_env(name, cache_path.as_deref(), source) {
+        env
+    } else {
+        let mut env = Environment::new();
+        env.set_auto_escape_callback(|_| AutoEscape::Html);
+        env.set_debug(true);
+        env.set_undefined_behavior(UndefinedBehavior::Strict);
+        env.set_keep_trailing_newline(true);
+        env.set_recursion_limit(1024);
+        env.add_template_owned(name.to_owned(), translated.text.clone())
+            .map_err(|error| {
+                let runtime = state.lock().unwrap_or_else(|e| e.into_inner());
+                map_backend_error(&error, name, &runtime.maps, &runtime.active)
+            })?;
+        cache.store_root(name, cache_path.as_deref(), source, &env);
+        env
+    };
     env.add_function("__sword_render_attributes", render_attributes);
     env.add_function("__sword_require", require_value);
     env.add_global(
@@ -261,33 +277,36 @@ pub(crate) fn render_with_loader(
         },
     );
     let loading = Arc::clone(&state);
+    let dependency_cache = Arc::clone(&cache);
     env.set_loader(move |name| match loader(name)? {
-        Some(source) => match parser::translate(name, &source.text) {
-            Ok(translated) => {
-                if let Ok(mut state) = loading.lock() {
-                    state.maps.insert(
-                        name.to_owned(),
-                        MappedTemplate {
-                            text: translated.text.clone(),
-                            map: translated.map,
-                            path: source.path,
-                        },
-                    );
+        Some(source) => {
+            match dependency_cache.translation(name, source.path.as_deref(), &source.text) {
+                Ok(translated) => {
+                    if let Ok(mut state) = loading.lock() {
+                        state.maps.insert(
+                            name.to_owned(),
+                            MappedTemplate {
+                                text: translated.text.clone(),
+                                map: translated.map.clone(),
+                                path: source.path,
+                            },
+                        );
+                    }
+                    Ok(Some(translated.text.clone()))
                 }
-                Ok(Some(translated.text))
-            }
-            Err(error) => {
-                let error = annotate_syntax_path(error, source.path.as_deref());
-                let message = error.to_string();
-                if let Ok(mut state) = loading.lock() {
-                    state.failure = Some(error);
+                Err(error) => {
+                    let error = annotate_syntax_path(error, source.path.as_deref());
+                    let message = error.to_string();
+                    if let Ok(mut state) = loading.lock() {
+                        state.failure = Some(error);
+                    }
+                    Err(minijinja::Error::new(
+                        minijinja::ErrorKind::SyntaxError,
+                        message,
+                    ))
                 }
-                Err(minijinja::Error::new(
-                    minijinja::ErrorKind::SyntaxError,
-                    message,
-                ))
             }
-        },
+        }
         None => {
             if let Ok(mut state) = loading.lock() {
                 state.failure = Some(Error::NotFound(name.to_owned()));
@@ -322,7 +341,6 @@ pub(crate) fn render_with_loader(
             message: e.kind().to_string(),
         }
     };
-    env.add_template(name, &translated.text).map_err(&fail)?;
     let mut data = serde_json::to_value(data)?;
     if let Some(map) = data.as_object_mut() {
         for key in [

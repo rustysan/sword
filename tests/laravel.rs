@@ -260,3 +260,66 @@ async fn flashed_named_form_errors_reach_normal_sword_views() {
         "<form><b>&lt;register&gt;</b></form><form><b>&lt;login&gt;</b></form>"
     );
 }
+
+#[tokio::test]
+async fn normal_view_reuses_cache_and_reloads_nested_edits() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "sword-laravel-cache-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let views = root.join("resources/views");
+    std::fs::create_dir_all(&views).unwrap();
+    std::fs::write(views.join("page.sword.html"), "@include('child')").unwrap();
+    std::fs::write(views.join("child.sword.html"), "Hello {{ name }}").unwrap();
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create();
+    let before = rust_avel_sword::laravel::cache_stats();
+    app.scope(async || {
+        assert_eq!(
+            view("page", data! {name => "Ada"})
+                .render()
+                .unwrap()
+                .into_string(),
+            "Hello Ada"
+        );
+        assert_eq!(
+            view("page", data! {name => "Sam"})
+                .render()
+                .unwrap()
+                .into_string(),
+            "Hello Sam"
+        );
+        assert!(
+            rust_avel_sword::laravel::cache_stats().compiled_root_hits > before.compiled_root_hits
+        );
+        std::fs::write(views.join("child.sword.html"), "changed {{ name }}").unwrap();
+        assert_eq!(
+            view("page", data! {name => "Ada"})
+                .render()
+                .unwrap()
+                .into_string(),
+            "changed Ada"
+        );
+        std::fs::write(
+            views.join("child.sword.html"),
+            "line
+{{ missing }}",
+        )
+        .unwrap();
+        let error = view("page", ()).render().unwrap_err();
+        let error = error
+            .downcast_ref::<laravel::view::TemplateError>()
+            .unwrap();
+        assert!(error.path().ends_with("child.sword.html"));
+        assert_eq!(error.line_number(), Some(2));
+    })
+    .await;
+    std::fs::remove_dir_all(root).unwrap();
+}

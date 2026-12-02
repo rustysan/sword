@@ -13,11 +13,28 @@ assert_eq!(html, "Hello &lt;Ada&gt;");
 # Ok::<(), rust_avel_sword::Error>(())
 ```
 
-`Sword::render` resolves dotted names to `.sword.html` under ordered `Config::roots`, defaulting to `resources/views`. `Config::from_env()` reads `SWORD_VIEWS` at startup. Rendering reads source on every call; there is no persistent template cache. Includes, components, and layouts are loaded when execution reaches them, so an include in an untaken branch is not resolved. Visited cycles return a typed error, and visited dependency chains are limited to 64 templates. Lookup rejects path separators and traversal in names.
+`Sword::render` resolves dotted names to `.sword.html` under ordered `Config::roots`, defaulting to `resources/views`. `Config::from_env()` reads `SWORD_VIEWS` at startup. Rendering reads each visited source on every call and uses a bounded in-memory artifact cache; there is no persistent template cache. Includes, components, and layouts are loaded when execution reaches them, so an include in an untaken branch is not resolved. Visited cycles return a typed error, and visited dependency chains are limited to 64 templates. Lookup rejects path separators and traversal in names.
 
 The prototype supports experimental `<x-name>` and `<x-name />` components looked up as `components.name`, with quoted literal props, `:prop` expression bindings, a default `slot`, and `<x-slot name="header">` named slots. Props and slots are local to the component invocation; the caller’s variables remain visible, and slot bodies evaluate in the caller’s scope before component props are applied. Slot markup is rendered as trusted HTML after interpolation is escaped. Components may declare defaults with `@props(['type' => 'button'])`. Render `{{ attributes }}` or merge defaults with `{{ attributes.merge(['class' => 'base']) }}`; declared props are excluded, caller attributes override defaults, and classes are combined. Attribute names and values are escaped or validated. This initial merge syntax accepts a comma-separated list of simple expressions.
 
 The prototype also supports escaped interpolation, Blade comments, `@@`, `@if` / `@elseif` / `@else`, `@foreach`, `@forelse` / `@empty`, literal-name `@include`, `@extends`, `@section` / `@endsection`, `@yield`, `@csrf`, `@method`, `@error` / `@enderror`, `@push` / `@endpush`, `@stack`, and `@once` / `@endonce`. Includes inherit their caller’s scope. Layouts and includes search roots in order; Laravel resolves them through its view finder. Section names must be identifiers. The supported expression contract is described below. Function calls, filters, and raw backend control tags are rejected. Template whitespace is retained except that a newline immediately following a directive or component tag is consumed, as in the covered Blade fixtures. Sword maps backend failures to the original template and reports nested call sites when available. Parser syntax errors include the original line and column. Only trusted template authors should supply templates while the expression contract and parser are still under development.
+
+## In-memory template cache
+
+Each `Sword` instance has a 128-entry least-recently-used cache shared by its clones. Configure the entry bound or disable the cache with zero:
+
+```rust
+use rust_avel_sword::{Config, Sword};
+let sword = Sword::new(Config::default()).with_cache_capacity(64);
+let stats = sword.cache_stats();
+assert_eq!(stats.capacity, 64);
+```
+
+The Laravel adapter shares a process-local 128-entry cache, exposed for inspection by `rust_avel_sword::laravel::cache_stats()`. The limit counts templates, not bytes; application template sizes remain relevant to memory use. Entries are keyed by logical name and resolved path, with the entire source compared for freshness. `render_source` uses its supplied name and source. Root resolution and all visited files are read on every render, in development and production, so an edit or lookup-precedence change is observed on the next render even when timestamps or lengths do not change. Untaken dependencies are not opened. Failed parses and compilations are not cached.
+
+A warm root avoids Sword parsing and MiniJinja compilation; a warm include, layout, or component avoids Sword parsing and translation. MiniJinja still compiles dependencies for each render because its public environment loader caches them inside a render-specific environment. This keeps lazy lookup and the request-local callbacks independent. Request data, rendered slots, section contents, stacks, and once markers are never stored in the cache. No artifacts persist to disk, and the cache does not prevent in-flight renders from temporarily retaining evicted artifacts.
+
+A reproducible local benchmark uses `cargo run --release --example cache_bench -- /path/to/showcase/resources/views`. It renders the showcase page with the data in that example, averages 30 newly constructed renderers for cold results, then 200 renders on one warmed renderer. On the development Mac, before caching the means were 0.889 ms cold and 0.590 ms repeated; after caching they were 0.678 ms and 0.226 ms. These are single local runs with filesystem and OS caches in effect, not a production throughput guarantee.
 
 ## Stacks and once
 

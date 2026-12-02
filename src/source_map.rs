@@ -453,6 +453,7 @@ impl SourceMap {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct Translation {
     pub text: String,
     pub map: SourceMap,
