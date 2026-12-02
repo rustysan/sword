@@ -60,6 +60,7 @@ pub(crate) fn render_with_loader(
         sections: std::collections::HashMap<String, String>,
         once: std::collections::HashSet<(String, usize)>,
     }
+    let loader = Arc::new(loader);
     let translated = cache
         .translation(name, root_path.as_deref(), source)
         .map_err(|error| annotate_syntax_path(error, root_path.as_deref()))?;
@@ -104,6 +105,13 @@ pub(crate) fn render_with_loader(
     env.add_function("__sword_render_attributes", render_attributes);
     env.add_function("__sword_require", require_value);
     env.add_function("__sword_csrf_token", csrf_token);
+    env.add_function("__sword_each", each_pairs);
+    env.add_function("__sword_none_exist", none_exist);
+    let existing = Arc::clone(&loader);
+    env.add_function(
+        "__sword_exists",
+        move |view: String| -> Result<bool, minijinja::Error> { Ok((*existing)(&view)?.is_some()) },
+    );
     env.add_global(
         "errors",
         Value::from_iter(std::iter::empty::<(String, Value)>()),
@@ -281,7 +289,7 @@ pub(crate) fn render_with_loader(
     let loading = Arc::clone(&state);
     let dependency_cache = Arc::clone(&cache);
     env.set_loader(move |name| {
-        let loaded = loader(name)?;
+        let loaded = (*loader)(name)?;
         tracing::debug!(
             view = name,
             found = loaded.is_some(),
@@ -525,6 +533,37 @@ fn csrf_token(value: Value) -> Result<Value, minijinja::Error> {
     } else {
         Ok(value)
     }
+}
+
+/// `@each` input as `(key, value)` pairs: positions for a sequence, keys for a map.
+fn each_pairs(value: Value) -> Result<Vec<Value>, minijinja::Error> {
+    use minijinja::value::ValueKind;
+    match value.kind() {
+        ValueKind::Seq | ValueKind::Iterable => Ok(value
+            .try_iter()?
+            .enumerate()
+            .map(|(index, item)| Value::from(vec![Value::from(index), item]))
+            .collect()),
+        ValueKind::Map => {
+            let mut pairs = Vec::new();
+            for key in value.try_iter()? {
+                let item = value.get_item(&key)?;
+                pairs.push(Value::from(vec![key, item]));
+            }
+            Ok(pairs)
+        }
+        _ => Err(minijinja::Error::new(
+            minijinja::ErrorKind::InvalidOperation,
+            "@each needs a sequence or a map",
+        )),
+    }
+}
+
+fn none_exist(views: String) -> Result<String, minijinja::Error> {
+    Err(minijinja::Error::new(
+        minijinja::ErrorKind::InvalidOperation,
+        format!("none of the views exist: {views}"),
+    ))
 }
 
 fn require_value(value: Value) -> Result<Value, minijinja::Error> {

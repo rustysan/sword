@@ -24,7 +24,7 @@ Acceptance: test nesting, malformed directives, quoted text, source locations, a
 
 ## Milestone 2: Views, sections, and stacks
 
-- [ ] Add include data and `@includeIf`, `@includeWhen`, `@includeUnless`, `@includeFirst`, and `@each`. Define scope and lookup order; do not open dependencies in skipped branches.
+- [x] Add include data and `@includeIf`, `@includeWhen`, `@includeUnless`, `@includeFirst`, and `@each`. Scope: the included view shares the caller's scope, data values are evaluated in the caller's scope before binding, and `@each` is intentionally not isolated. Lookup is lazy, so skipped branches never open a view.
 - [ ] Add section fallbacks, `@parent`, `@hasSection`, and `@sectionMissing`. Establish whether `@stop`, `@show`, `@overwrite`, and `@append` have matching behavior before adding them.
 - [ ] Add `@prepend` / `@endprepend`, stack defaults, `@pushOnce`, `@prependOnce`, and explicit once keys. Establish ordering and key scope against Blade, including nested layouts and repeated components.
 - [ ] Design `@fragment` only after checking the Laravel Rust view engine's fragment hook. If the pinned version cannot expose fragments, implement standalone behavior where practical and document the adapter gap rather than claiming normal `view()` support.

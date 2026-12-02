@@ -54,6 +54,7 @@ $cases = [
     'defaults' => [],
     'overrides' => ['level' => 'warning'],
     'attributes' => ['id' => 'caller"<&'],
+    'includes' => ['title' => '<T>', 'name' => '<N>', 'on' => true, 'rows' => ['x' => 'one', 'y' => '<two>'], 'list' => ['a', '<b>'], 'blank' => []],
     'untaken' => ['show' => false],
     'layout' => ['customer' => '<Ada>'],
     'scope' => ['title' => 'Caller <title>'],

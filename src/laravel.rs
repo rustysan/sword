@@ -60,9 +60,18 @@ impl Engine for SwordEngine {
             cache,
             &trusted,
             move |name| {
-                let file = finder.find_with(name, &["sword.html"]).map_err(|e| {
-                    minijinja::Error::new(minijinja::ErrorKind::TemplateNotFound, e.to_string())
-                })?;
+                let file = match finder.find_with(name, &["sword.html"]) {
+                    Ok(file) => file,
+                    // A missing view is an answer, not a failure: `@includeIf` and
+                    // `@includeFirst` ask for it, and a plain `@include` reports it.
+                    Err(laravel::view::ViewError::NotFound { .. }) => return Ok(None),
+                    Err(e) => {
+                        return Err(minijinja::Error::new(
+                            minijinja::ErrorKind::TemplateNotFound,
+                            e.to_string(),
+                        ));
+                    }
+                };
                 let path = file.path.clone();
                 file.contents()
                     .map(|source| {

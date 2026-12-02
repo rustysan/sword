@@ -150,6 +150,120 @@ fn include(name: &str, line: usize, column: usize) -> String {
     )
 }
 
+/// A quoted view name such as `'partials.card'`.
+fn view_name<'a>(name: &str, source: &str, pos: usize, literal: &'a str) -> Result<&'a str, Error> {
+    let literal = literal.trim();
+    let quoted = literal.len() >= 2
+        && ((literal.starts_with('\'') && literal.ends_with('\''))
+            || (literal.starts_with('"') && literal.ends_with('"')));
+    if !quoted {
+        return Err(error(name, source, pos, "expected a quoted view name"));
+    }
+    let value = &literal[1..literal.len() - 1];
+    if value.is_empty()
+        || !value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return Err(error(name, source, pos, "invalid template or section name"));
+    }
+    Ok(value)
+}
+
+/// An identifier that template code may bind: not reserved, not a digit start.
+fn is_binding_name(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with("__sword")
+        && value != "loop"
+        && !value.as_bytes()[0].is_ascii_digit()
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Parse the optional include data, a literal object such as `{'title': page.title}`.
+///
+/// Keys are quoted names and are fixed when the template is translated; values are
+/// ordinary expressions evaluated in the including template's scope.
+fn include_data(
+    name: &str,
+    source: &str,
+    pos: usize,
+    data: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    let data = data.trim();
+    let inner = data
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+        .ok_or_else(|| {
+            error(
+                name,
+                source,
+                pos,
+                "include data must be an object such as {'key': value}",
+            )
+        })?;
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let items =
+        split_list(inner).ok_or_else(|| error(name, source, pos, "unbalanced include data"))?;
+    let last = items.len().saturating_sub(1);
+    for (index, item) in items.into_iter().enumerate() {
+        let item = item.trim();
+        if item.is_empty() && (index == last) {
+            continue; // trailing comma, or `{}`
+        }
+        let quote = item
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '\'' | '"'))
+            .ok_or_else(|| error(name, source, pos, "include data keys must be quoted"))?;
+        let close = item[1..]
+            .find(quote)
+            .ok_or_else(|| error(name, source, pos, "include data keys must be quoted"))?
+            + 1;
+        let key = &item[1..close];
+        let value = item[close + 1..]
+            .trim_start()
+            .strip_prefix(':')
+            .ok_or_else(|| error(name, source, pos, "include data needs `'key': value`"))?
+            .trim();
+        if !is_binding_name(key) {
+            return Err(error(name, source, pos, "invalid include data key"));
+        }
+        if pairs.iter().any(|(existing, _)| existing == key) {
+            return Err(error(name, source, pos, "duplicate include data key"));
+        }
+        expression(name, source, pos, value)?;
+        pairs.push((key.to_owned(), value.to_owned()));
+    }
+    Ok(pairs)
+}
+
+fn with_bindings(pairs: &[(String, String)]) -> (String, &'static str) {
+    match pairs {
+        [] => (String::new(), ""),
+        [(key, value)] => (format!("{{% with {key} = ({value}) %}}"), "{% endwith %}"),
+        _ => {
+            // `with` binds left to right, so evaluate every value first, in the including
+            // scope, and only then bind the names. This matches Blade.
+            let temps = pairs
+                .iter()
+                .enumerate()
+                .map(|(index, (_, value))| format!("__sword_d{index} = ({value})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let names = pairs
+                .iter()
+                .enumerate()
+                .map(|(index, (key, _))| format!("{key} = __sword_d{index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                format!("{{% with {temps} %}}{{% with {names} %}}"),
+                "{% endwith %}{% endwith %}",
+            )
+        }
+    }
+}
+
 fn component_tag(
     name: &str,
     source: &str,
@@ -317,8 +431,8 @@ fn prop_defaults(name: &str, source: &str, pos: usize, argument: &str) -> Result
         } else {
             match c {
                 '\'' | '"' => quote = Some(c),
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth = depth.saturating_sub(1),
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
                 ',' if depth == 0 => {
                     entries.push(&list[start..i]);
                     start = i + 1;
@@ -458,8 +572,8 @@ fn split_list(list: &str) -> Option<Vec<&str>> {
             }
             None => match c {
                 '\'' | '"' => quote = Some(c),
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth = depth.checked_sub(1)?,
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.checked_sub(1)?,
                 ',' if depth == 0 => {
                     items.push(&list[start..i]);
                     start = i + 1;
@@ -993,9 +1107,15 @@ impl<'a> Translator<'a> {
             }
             "isset" | "endisset" | "endempty" | "unless" | "endunless" => self.conditions(d)?,
             "empty" => self.conditions(d)?,
+            "include" => self.includes(d)?,
+            "includeIf" | "includeWhen" | "includeUnless" | "includeFirst" | "each"
+                if d.has_args =>
+            {
+                self.includes(d)?
+            }
             "props" | "error" | "enderror" | "csrf" | "method" => self.forms(d)?,
-            "push" | "stack" | "include" | "extends" | "section" | "yield" | "endpush" | "once"
-            | "endonce" | "endsection" => self.layout(d)?,
+            "push" | "stack" | "extends" | "section" | "yield" | "endpush" | "once" | "endonce"
+            | "endsection" => self.layout(d)?,
             _ => {
                 self.out.push('@');
                 self.i += 1;
@@ -1021,7 +1141,10 @@ impl<'a> Translator<'a> {
                     }
                     "elseif" => {
                         expression(name, source, i, arg)?;
-                        if !matches!(self.stack.last(), Some(("if", false))) {
+                        if !matches!(
+                            self.stack.last(),
+                            Some(("if" | "isset" | "empty_check" | "unless", false))
+                        ) {
                             return Err(error(name, source, i, "unexpected @elseif"));
                         }
                         self.out.push_str(&format!("{{% elif {arg} %}}"));
@@ -1060,9 +1183,14 @@ impl<'a> Translator<'a> {
                 }
             }
             "else" | "empty" => {
-                let expected = if dir == "else" { "if" } else { "forelse" };
+                // Blade lets `@else` follow `@if`, `@isset`, `@empty(...)` and `@unless`.
+                let allowed: &[&str] = if dir == "else" {
+                    &["if", "isset", "empty_check", "unless"]
+                } else {
+                    &["forelse"]
+                };
                 match self.stack.last_mut() {
-                    Some((kind, seen)) if *kind == expected && !*seen => *seen = true,
+                    Some((kind, seen)) if allowed.contains(kind) && !*seen => *seen = true,
                     _ => return Err(error(name, source, i, "unexpected branch")),
                 };
                 self.out.push_str("{% else %}");
@@ -1381,11 +1509,168 @@ impl<'a> Translator<'a> {
         Ok(end)
     }
 
+    /// `@include` and its conditional forms, and `@each`.
+    ///
+    /// The included view shares the including template's scope; any data object adds to
+    /// it and shadows it, with values evaluated in the including scope. Dependencies in
+    /// branches that do not run are never opened.
+    fn includes(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        let (arg, next) = argument(name, source, end)?;
+        end = next;
+        let (line, column) = line_column(source, i);
+        let parts =
+            split_list(arg).ok_or_else(|| error(name, source, i, "unbalanced arguments"))?;
+        let expect = |count: std::ops::RangeInclusive<usize>, shape: &str| {
+            if count.contains(&parts.len()) {
+                Ok(())
+            } else {
+                Err(error(name, source, i, shape))
+            }
+        };
+        let bind = |data: Option<&&str>| -> Result<(String, &'static str), Error> {
+            Ok(with_bindings(&match data {
+                Some(data) => include_data(name, source, i, data)?,
+                None => Vec::new(),
+            }))
+        };
+        match dir {
+            "include" => {
+                expect(
+                    1..=2,
+                    "expected @include('view') or @include('view', {...})",
+                )?;
+                let view = view_name(name, source, i, parts[0])?;
+                let (open, close) = bind(parts.get(1))?;
+                self.out
+                    .push_str(&format!("{open}{}{close}", include(view, line, column)));
+            }
+            "includeIf" => {
+                expect(
+                    1..=2,
+                    "expected @includeIf('view') or @includeIf('view', {...})",
+                )?;
+                let view = view_name(name, source, i, parts[0])?;
+                let (open, close) = bind(parts.get(1))?;
+                self.out.push_str(&format!(
+                    "{{% if __sword_exists(\"{view}\") %}}{open}{}{close}{{% endif %}}",
+                    include(view, line, column)
+                ));
+            }
+            "includeWhen" | "includeUnless" => {
+                expect(2..=3, "expected a condition, a view name and optional data")?;
+                expression(name, source, i, parts[0])?;
+                let view = view_name(name, source, i, parts[1])?;
+                let (open, close) = bind(parts.get(2))?;
+                let test = if dir == "includeWhen" { "" } else { "not " };
+                self.out.push_str(&format!(
+                    "{{% if {test}({}) %}}{open}{}{close}{{% endif %}}",
+                    parts[0].trim(),
+                    include(view, line, column)
+                ));
+            }
+            "includeFirst" => {
+                expect(
+                    1..=2,
+                    "expected @includeFirst(['a', 'b']) with optional data",
+                )?;
+                let list = parts[0]
+                    .trim()
+                    .strip_prefix('[')
+                    .and_then(|rest| rest.strip_suffix(']'))
+                    .ok_or_else(|| error(name, source, i, "expected a list of view names"))?;
+                let mut views = Vec::new();
+                for item in split_list(list)
+                    .ok_or_else(|| error(name, source, i, "unbalanced arguments"))?
+                {
+                    if item.trim().is_empty() && !views.is_empty() {
+                        continue; // trailing comma
+                    }
+                    views.push(view_name(name, source, i, item)?);
+                }
+                if views.is_empty() {
+                    return Err(error(name, source, i, "expected at least one view name"));
+                }
+                let (open, close) = bind(parts.get(1))?;
+                let mut chain = String::new();
+                for (index, view) in views.iter().enumerate() {
+                    let keyword = if index == 0 { "if" } else { "elif" };
+                    chain.push_str(&format!(
+                        "{{% {keyword} __sword_exists(\"{view}\") %}}{}",
+                        include(view, line, column)
+                    ));
+                }
+                let names = views.join(", ");
+                chain.push_str(&format!(
+                    "{{% else %}}{{{{ __sword_none_exist(\"{names}\") }}}}{{% endif %}}"
+                ));
+                self.out.push_str(&format!("{open}{chain}{close}"));
+            }
+            _ => {
+                expect(
+                    3..=4,
+                    "expected @each('view', items, 'item') with an optional empty view",
+                )?;
+                let view = view_name(name, source, i, parts[0])?;
+                expression(name, source, i, parts[1])?;
+                let item = parts[2].trim();
+                let item = item
+                    .len()
+                    .checked_sub(2)
+                    .filter(|_| {
+                        (item.starts_with('\'') && item.ends_with('\''))
+                            || (item.starts_with('"') && item.ends_with('"'))
+                    })
+                    .map(|_| &item[1..item.len() - 1])
+                    .filter(|item| is_binding_name(item) && *item != "key")
+                    .ok_or_else(|| {
+                        error(
+                            name,
+                            source,
+                            i,
+                            "@each needs a quoted item name other than `key`",
+                        )
+                    })?;
+                let empty = match parts.get(3) {
+                    None => String::new(),
+                    Some(empty) => {
+                        let literal = empty.trim();
+                        let text = literal
+                            .strip_prefix('\'')
+                            .and_then(|rest| rest.strip_suffix('\''))
+                            .or_else(|| {
+                                literal
+                                    .strip_prefix('"')
+                                    .and_then(|rest| rest.strip_suffix('"'))
+                            })
+                            .ok_or_else(|| {
+                                error(name, source, i, "expected a quoted empty view")
+                            })?;
+                        if let Some(raw) = text.strip_prefix("raw|") {
+                            let encoded = serde_json::to_string(raw)
+                                .expect("string serialization is infallible");
+                            format!("{{{{ {encoded}|safe }}}}")
+                        } else {
+                            include(view_name(name, source, i, literal)?, line, column)
+                        }
+                    }
+                };
+                let items = parts[1].trim();
+                self.out.push_str(&format!(
+                    "{{% set __sword_each_{i} = __sword_each({items}) %}}{{% if __sword_each_{i} %}}{{% for __sword_ek_{i}, __sword_ev_{i} in __sword_each_{i} %}}{{% with {item} = __sword_ev_{i}, key = __sword_ek_{i} %}}{}{{% endwith %}}{{% endfor %}}{{% else %}}{empty}{{% endif %}}",
+                    include(view, line, column)
+                ));
+            }
+        }
+        Ok(end)
+    }
+
     fn layout(&mut self, d: Directive) -> Result<usize, Error> {
         let (name, source) = (self.name, self.source);
         let (dir, i, mut end) = (d.name, d.start, d.end);
         match dir {
-            "push" | "stack" | "include" | "extends" | "section" | "yield" => {
+            "push" | "stack" | "extends" | "section" | "yield" => {
                 let (arg, next) = argument(name, source, end)?;
                 end = next;
                 let literal = arg.trim();
@@ -1415,13 +1700,9 @@ impl<'a> Translator<'a> {
                     "stack" => self
                         .out
                         .push_str(&format!("{{{{ __sword_stack(\"{value}\") }}}}")),
-                    "include" | "extends" => {
+                    "extends" => {
                         let (line, column) = line_column(source, i);
-                        if dir == "include" {
-                            self.out.push_str(&include(value, line, column));
-                        } else {
-                            self.out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\", {line}, {column}) %}}{{% extends \"{value}\" %}}"));
-                        }
+                        self.out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\", {line}, {column}) %}}{{% extends \"{value}\" %}}"));
                     }
                     "section" => {
                         self.stack.push(("section", false));

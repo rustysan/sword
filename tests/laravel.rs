@@ -439,3 +439,19 @@ async fn csrf_without_a_session_explains_how_to_get_one() {
         .await;
     assert!(message.contains("@csrf needs a session token"), "{message}");
 }
+
+#[tokio::test]
+async fn include_family_resolves_through_the_framework_finder() {
+    let rendered = fixture_app()
+        .scope(async || {
+            view(
+                "include-family",
+                data! { name => "<Ada>", names => ["<x>", "y"] },
+            )
+            .render()
+            .unwrap()
+            .into_string()
+        })
+        .await;
+    assert_eq!(rendered, "&lt;Ada&gt;\n|&lt;x&gt;\ny\n");
+}

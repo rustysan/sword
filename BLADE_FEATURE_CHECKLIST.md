@@ -20,7 +20,7 @@ Sword expressions use `name` and `user.email`, not PHP's `$name` and `$user->ema
 
 ## Conditionals and state checks
 
-- [x] **Supported:** `@if`, `@elseif`, `@else`, and `@endif`.
+- [x] **Supported:** `@if`, `@elseif`, `@else`, and `@endif`. `@else` and `@elseif` also work inside `@isset`, `@empty(...)` and `@unless`, as in Blade.
 - [x] **Supported:** `@unless` / `@endunless` use Sword truthiness.
 - [x] **Supported:** `@isset` / `@endisset` check for a defined, non-null value. An evaluated missing base in a nested lookup remains an error.
 - [x] **Supported:** standalone `@empty` / `@endempty` checks missing or false values under Sword truthiness; `@empty` also serves as the `@forelse` branch.
@@ -63,8 +63,9 @@ Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` re
 - [ ] **Partial:** `@yield('name')` is supported; a default fallback argument is not.
 - [ ] **Not supported:** `@parent`.
 - [ ] **Not supported:** `@hasSection` and `@sectionMissing`.
-- [ ] **Partial:** `@include('view')` supports a quoted literal name and inherits caller scope; an additional data argument is not supported.
-- [ ] **Not supported:** `@includeIf`, `@includeWhen`, `@includeUnless`, `@includeFirst`, and `@each`.
+- [ ] **Partial:** `@include('view')` and `@include('view', {'key': value})` take a quoted literal name, inherit caller scope, and add the data object for the included view only. Values are evaluated in the caller's scope before binding. Variable view names are not supported.
+- [x] **Supported:** `@includeIf`, `@includeWhen`, `@includeUnless`, and `@includeFirst` follow Blade's output and lazy-lookup behavior; `@includeFirst` fails with a clear error when no view exists.
+- [ ] **Partial:** `@each('view', items, 'item', 'empty')` matches Blade for sequences, maps (`key` is bound), empty views and `raw|` text. It shares the caller's scope instead of starting an empty one, and `items` must be a sequence or a map.
 - [x] **Supported:** `@push('scripts')` / `@endpush`.
 - [ ] **Not supported:** `@prepend` / `@endprepend`.
 - [ ] **Partial:** `@stack('scripts')` renders pushed content; prepending and default arguments are not supported.
