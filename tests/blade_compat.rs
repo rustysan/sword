@@ -15,7 +15,7 @@ fn blade_reference_cases_match_byte_for_byte() {
             .build()
             .unwrap(),
     );
-    let cases: [(&str, Value); 26] = [
+    let cases: [(&str, Value); 27] = [
         (
             "page",
             json!({"customer":"<Ada>","title":"Caller title","level":"urgent"}),
@@ -43,6 +43,10 @@ fn blade_reference_cases_match_byte_for_byte() {
         ("overrides", json!({"level":"warning"})),
         ("attributes", json!({"id":"caller\"<&"})),
         ("untaken", json!({"show":false})),
+        (
+            "dynamic",
+            json!({"kind":"badge","who":"<Ada>","tone":"hot","nested":"forms.field","kinds":["badge","forms.field"]}),
+        ),
         ("aware", json!({})),
         ("loops-meta", json!({"rows":[["a","b"],[],["c"]]})),
         ("fragments", json!({"items":["<a>","b"],"name":"<N>"})),

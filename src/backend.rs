@@ -133,6 +133,7 @@ pub(crate) fn render_with_loader(
     env.add_function("__sword_require", require_value);
     env.add_function("__sword_csrf_token", csrf_token);
     env.add_function("__sword_each", each_pairs);
+    env.add_function("__sword_component_name", component_name);
     env.add_function("__sword_loop_meta", loop_meta);
     env.add_function("__sword_aware_chain", aware_chain);
     env.add_function("__sword_aware_get", aware_get);
@@ -638,6 +639,25 @@ fn csrf_token(value: Value) -> Result<Value, minijinja::Error> {
     } else {
         Ok(value)
     }
+}
+
+/// Resolve the value of `<x-dynamic-component :component="...">` to a view name.
+///
+/// Only components can be chosen: the name is a string of dotted identifier parts and is
+/// always placed under `components.`, so view data cannot reach other views.
+fn component_name(value: Value) -> Result<String, minijinja::Error> {
+    let invalid = |message: &str| {
+        minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, message.to_owned())
+    };
+    let name = value
+        .as_str()
+        .ok_or_else(|| invalid("dynamic component name must be a string"))?;
+    if !crate::valid_name(name) {
+        return Err(invalid(
+            "dynamic component name may only contain letters, digits, `_`, `-` and `.` between names",
+        ));
+    }
+    Ok(format!("components.{name}"))
 }
 
 /// The props passed to each enclosing component, nearest first, for `@aware`.

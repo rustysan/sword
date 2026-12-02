@@ -144,6 +144,13 @@ fn line_column(source: &str, offset: usize) -> (usize, usize) {
     )
 }
 
+/// Include the component named by the validated `__sword_dyn` binding.
+fn include_dynamic(line: usize, column: usize) -> String {
+    format!(
+        "{{% set __sword_depth = __sword_enter(__sword_dyn, {line}, {column}) %}}{{% include __sword_dyn %}}{{{{ __sword_exit(__sword_depth) }}}}"
+    )
+}
+
 fn include(name: &str, line: usize, column: usize) -> String {
     format!(
         "{{% set __sword_depth = __sword_enter(\"{name}\", {line}, {column}) %}}{{% include \"{name}\" %}}{{{{ __sword_exit(__sword_depth) }}}}"
@@ -286,6 +293,9 @@ fn component_tag(
     let mut prop_names = Vec::new();
     let mut attributes = Vec::new();
     let mut paired = false;
+    // `<x-dynamic-component :component="name">` picks its component at render time.
+    let dynamic_tag = tag == "dynamic-component";
+    let mut dynamic: Option<String> = None;
     let mut seen = std::collections::HashSet::new();
     loop {
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
@@ -369,6 +379,11 @@ fn component_tag(
         } else {
             serde_json::to_string(value)?
         };
+        if dynamic_tag && prop == "component" {
+            dynamic = Some(value);
+            i += 1; // the closing quote
+            continue;
+        }
         prop_names.push(serde_json::to_string(&prop)?);
         attributes.push(format!(
             "{}: {value}",
@@ -394,6 +409,21 @@ fn component_tag(
     props.push("__sword_declared = []".to_owned());
     let component_name = format!("components.{tag}");
     let (line, column) = line_column(source, start);
+    let include_view = |name: &str| match &dynamic {
+        Some(_) => include_dynamic(line, column),
+        None => include(name, line, column),
+    };
+    if dynamic_tag {
+        let value = dynamic.as_ref().ok_or_else(|| {
+            error(
+                name,
+                source,
+                start,
+                "<x-dynamic-component> requires a component attribute",
+            )
+        })?;
+        props.insert(0, format!("__sword_dyn = __sword_component_name({value})"));
+    }
     let compiled = if paired {
         props.push("__sword_slot = \"\"".to_owned());
         format!("{{% with {} %}}{{% set slot %}}", props.join(", "))
@@ -403,10 +433,10 @@ fn component_tag(
             "{{% with {} %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}",
             props.join(", "),
             deferred.join(", "),
-            include(&component_name, line, column)
+            include_view(&component_name)
         )
     };
-    let close = paired.then(|| format!("{{% endset %}}{{% set slot = (__sword_slot ~ slot)|safe %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}", deferred.join(", "), include(&component_name, line, column)));
+    let close = paired.then(|| format!("{{% endset %}}{{% set slot = (__sword_slot ~ slot)|safe %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}", deferred.join(", "), include_view(&component_name)));
     Ok((compiled, component_name, i, close))
 }
 

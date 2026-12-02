@@ -37,7 +37,7 @@ Acceptance: compare byte-for-byte Blade fixtures for evaluation order, empty and
 
 - [x] Add the `<x-slot:name>` shorthand with the same scope and escaping as the existing named-slot form.
 - [x] Define and implement `@aware` for supported ancestor props, including nested components, missing ancestors, and defaults.
-- [ ] Design a dynamic component syntax and safe lookup rules. Verify cycle and depth handling, caller scope, and diagnostics.
+- [x] Add `<x-dynamic-component :component="...">`. The name is validated at render time and always placed under `components.`; cycle and depth checks, caller scope and diagnostics are the same as for a static component. Blade's own dynamic component cannot take `<x-slot name="...">` slots, so Sword is a superset there.
 - [ ] Investigate Rust-native typed or class-like components separately from Blade PHP class components; document the construction and data boundary before exposing an API.
 - [x] Add useful loop metadata such as `remaining`, `count`, `even`, `odd`, `depth`, and `parent`, with explicit behavior for empty branches and nested loops.
 - [ ] Evaluate `@for` and `@while` after specifying Sword expressions, termination behavior, and loop control. PHP `for` syntax is not automatically Sword syntax.

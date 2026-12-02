@@ -26,6 +26,7 @@ $cache = __DIR__.'/cache';
 if (!is_dir($cache)) { mkdir($cache, 0777, true); }
 foreach (glob($cache.'/*.php') as $compiled) { unlink($compiled); }
 $compiler = new BladeCompiler($files, $cache);
+$compiler->component('dynamic-component', \Illuminate\View\DynamicComponent::class);
 $finder = new FileViewFinder($files, [__DIR__.'/views']);
 $engines = new EngineResolver();
 $engines->register('blade', fn () => new CompilerEngine($compiler, $files));
@@ -38,6 +39,7 @@ $container->instance('view', $factory);
 $container->instance(ViewFactory::class, $factory);
 $container->instance('blade.compiler', $compiler);
 $container->instance('files', $files);
+$container->instance('config', new \Illuminate\Config\Repository(['view' => ['compiled' => $cache]]));
 
 $cases = [
     'stacks-depth' => [],
@@ -62,6 +64,7 @@ $cases = [
     'fragments' => ['items' => ['<a>', 'b'], 'name' => '<N>'],
     'loops-meta' => ['rows' => [['a', 'b'], [], ['c']]],
     'aware' => [],
+    'dynamic' => ['kind' => 'badge', 'who' => '<Ada>', 'tone' => 'hot', 'nested' => 'forms.field', 'kinds' => ['badge', 'forms.field']],
     'untaken' => ['show' => false],
     'layout' => ['customer' => '<Ada>'],
     'scope' => ['title' => 'Caller <title>'],

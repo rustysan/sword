@@ -1,0 +1,1 @@
+@props(['label'])<label>{{ $label }}</label>
