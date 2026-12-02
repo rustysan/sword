@@ -7,9 +7,10 @@ pub(crate) fn render(
     source: &str,
     data: &impl Serialize,
     roots: &[std::path::PathBuf],
+    root_path: Option<std::path::PathBuf>,
 ) -> Result<String, Error> {
     let roots = roots.to_vec();
-    render_with_loader(name, source, data, move |name| {
+    render_with_loader(name, source, data, root_path, move |name| {
         if !crate::valid_name(name) {
             return Err(minijinja::Error::new(
                 minijinja::ErrorKind::InvalidOperation,
@@ -18,8 +19,14 @@ pub(crate) fn render(
         }
         let relative = format!("{}.sword.html", name.replace('.', "/"));
         for root in &roots {
-            match std::fs::read_to_string(root.join(&relative)) {
-                Ok(source) => return Ok(Some(source)),
+            let path = root.join(&relative);
+            match std::fs::read_to_string(&path) {
+                Ok(source) => {
+                    return Ok(Some(TemplateSource {
+                        text: source,
+                        path: Some(path),
+                    }));
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
                     return Err(minijinja::Error::new(
@@ -37,20 +44,37 @@ pub(crate) fn render_with_loader(
     name: &str,
     source: &str,
     data: &impl Serialize,
-    loader: impl Fn(&str) -> Result<Option<String>, minijinja::Error> + Send + Sync + 'static,
+    root_path: Option<std::path::PathBuf>,
+    loader: impl Fn(&str) -> Result<Option<TemplateSource>, minijinja::Error> + Send + Sync + 'static,
 ) -> Result<String, Error> {
     use std::sync::{Arc, Mutex};
     struct Runtime {
-        active: Vec<String>,
+        active: Vec<Frame>,
         failure: Option<Error>,
+        maps: std::collections::HashMap<String, MappedTemplate>,
     }
-    let translated = parser::translate(name, source)?;
+    let translated = parser::translate(name, source)
+        .map_err(|error| annotate_syntax_path(error, root_path.as_deref()))?;
+    let mut maps = std::collections::HashMap::new();
+    maps.insert(
+        name.to_owned(),
+        MappedTemplate {
+            text: translated.text.clone(),
+            map: translated.map.clone(),
+            path: root_path,
+        },
+    );
     let state = Arc::new(Mutex::new(Runtime {
-        active: vec![name.to_owned()],
+        active: vec![Frame {
+            name: name.to_owned(),
+            caller: None,
+        }],
         failure: None,
+        maps,
     }));
     let mut env = Environment::new();
     env.set_auto_escape_callback(|_| AutoEscape::Html);
+    env.set_debug(true);
     env.set_undefined_behavior(UndefinedBehavior::Strict);
     env.set_keep_trailing_newline(true);
     env.set_recursion_limit(1024);
@@ -63,7 +87,11 @@ pub(crate) fn render_with_loader(
     let entering = Arc::clone(&state);
     env.add_function(
         "__sword_enter",
-        move |dependency: String| -> Result<usize, minijinja::Error> {
+        move |current: &minijinja::State<'_, '_>,
+              dependency: String,
+              line: usize,
+              column: usize|
+              -> Result<usize, minijinja::Error> {
             let mut state = entering.lock().map_err(|_| {
                 minijinja::Error::new(
                     minijinja::ErrorKind::InvalidOperation,
@@ -73,9 +101,12 @@ pub(crate) fn render_with_loader(
             let failure = if let Some(start) = state
                 .active
                 .iter()
-                .position(|current| current == &dependency)
+                .position(|current| current.name == dependency)
             {
-                let mut cycle = state.active[start..].to_vec();
+                let mut cycle = state.active[start..]
+                    .iter()
+                    .map(|frame| frame.name.clone())
+                    .collect::<Vec<_>>();
                 cycle.push(dependency.clone());
                 Some(Error::Cycle(cycle.join(" -> ")))
             } else if state.active.len() >= 64 {
@@ -92,7 +123,10 @@ pub(crate) fn render_with_loader(
                 ));
             }
             let depth = state.active.len();
-            state.active.push(dependency);
+            state.active.push(Frame {
+                name: dependency,
+                caller: Some((current.name().to_owned(), line, column)),
+            });
             Ok(depth)
         },
     );
@@ -112,9 +146,22 @@ pub(crate) fn render_with_loader(
     );
     let loading = Arc::clone(&state);
     env.set_loader(move |name| match loader(name)? {
-        Some(source) => match parser::translate(name, &source) {
-            Ok(translated) => Ok(Some(translated)),
+        Some(source) => match parser::translate(name, &source.text) {
+            Ok(translated) => {
+                if let Ok(mut state) = loading.lock() {
+                    state.maps.insert(
+                        name.to_owned(),
+                        MappedTemplate {
+                            text: translated.text.clone(),
+                            map: translated.map,
+                            path: source.path,
+                        },
+                    );
+                }
+                Ok(Some(translated.text))
+            }
             Err(error) => {
+                let error = annotate_syntax_path(error, source.path.as_deref());
                 let message = error.to_string();
                 if let Ok(mut state) = loading.lock() {
                     state.failure = Some(error);
@@ -133,18 +180,33 @@ pub(crate) fn render_with_loader(
         }
     });
     let fail = |e: minijinja::Error| {
-        if let Ok(mut state) = state.lock()
-            && let Some(error) = state.failure.take()
-        {
-            return error;
+        if let Ok(mut state) = state.lock() {
+            let mapped = map_backend_error(&e, name, &state.maps, &state.active);
+            if let Some(mut error) = state.failure.take() {
+                if let Error::Syntax { message, .. } = &mut error
+                    && let Error::Render {
+                        message: backend_message,
+                        ..
+                    }
+                    | Error::RenderUnlocated {
+                        message: backend_message,
+                        ..
+                    } = &mapped
+                    && let Some((_, callers)) = backend_message.split_once("\n  called from ")
+                {
+                    message.push_str("\n  called from ");
+                    message.push_str(callers);
+                }
+                return error;
+            }
+            return mapped;
         }
-        Error::Render {
+        Error::RenderUnlocated {
             template: e.name().unwrap_or(name).into(),
-            line: e.line().unwrap_or(1),
-            message: e.to_string(),
+            message: e.kind().to_string(),
         }
     };
-    env.add_template(name, &translated).map_err(&fail)?;
+    env.add_template(name, &translated.text).map_err(&fail)?;
     let mut data = serde_json::to_value(data)?;
     if let Some(map) = data.as_object_mut() {
         for key in [
@@ -161,6 +223,140 @@ pub(crate) fn render_with_loader(
         .map_err(&fail)?
         .render(data)
         .map_err(fail)
+}
+
+fn annotate_syntax_path(mut error: Error, path: Option<&std::path::Path>) -> Error {
+    if let (
+        Error::Syntax {
+            line,
+            column,
+            message,
+            ..
+        },
+        Some(path),
+    ) = (&mut error, path)
+    {
+        message.push_str(&format!("\n  source: {}:{line}:{column}", path.display()));
+    }
+    error
+}
+
+struct Frame {
+    name: String,
+    caller: Option<(String, usize, usize)>,
+}
+
+pub(crate) struct TemplateSource {
+    pub text: String,
+    pub path: Option<std::path::PathBuf>,
+}
+
+struct MappedTemplate {
+    text: String,
+    map: crate::source_map::SourceMap,
+    path: Option<std::path::PathBuf>,
+}
+
+fn map_backend_error(
+    error: &minijinja::Error,
+    fallback: &str,
+    maps: &std::collections::HashMap<String, MappedTemplate>,
+    active: &[Frame],
+) -> Error {
+    let mut chain = Vec::new();
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(err) = current {
+        if let Some(err) = err.downcast_ref::<minijinja::Error>() {
+            chain.push(err);
+        }
+        current = err.source();
+    }
+    let index = chain
+        .iter()
+        .rposition(|err| err.name().is_some())
+        .unwrap_or(0);
+    let primary = chain[index];
+    let template = primary.name().unwrap_or(fallback);
+    let location = maps.get(template).and_then(|source| {
+        source
+            .map
+            .locate(&source.text, primary.range(), primary.line())
+    });
+    let mut message = primary.kind().to_string();
+    if let Some(detail) = primary.detail() {
+        message.push_str(": ");
+        message.push_str(detail);
+    }
+    if let Some(column) = location.and_then(|loc| loc.column) {
+        message.push_str(&format!(" (column {column})"));
+    }
+    if let Some(path) = maps.get(template).and_then(|source| source.path.as_ref()) {
+        message.push_str(&format!("\n  source: {}", path.display()));
+        if let Some(location) = location {
+            message.push_str(&format!(":{}", location.line));
+            if let Some(column) = location.column {
+                message.push_str(&format!(":{column}"));
+            }
+        }
+    }
+    if let (Some(source), Some(location)) = (maps.get(template), location)
+        && let Some((slot_line, slot_column)) = source.map.component_call(location.offset)
+    {
+        let display = source
+            .path
+            .as_ref()
+            .map_or_else(|| template.to_owned(), |path| path.display().to_string());
+        message.push_str(&format!(
+            "\n  component slot in {display}:{slot_line}:{slot_column}"
+        ));
+    }
+    let mut callsites = Vec::new();
+    for (name, line, column) in active
+        .iter()
+        .rev()
+        .filter_map(|frame| frame.caller.as_ref())
+    {
+        if !callsites.contains(&(name.clone(), *line)) {
+            let display = maps
+                .get(name)
+                .and_then(|source| source.path.as_ref())
+                .map_or_else(|| name.to_owned(), |path| path.display().to_string());
+            message.push_str(&format!("\n  called from {display}:{line}:{column}"));
+            callsites.push((name.clone(), *line));
+        }
+    }
+    for caller in chain[..index].iter().rev() {
+        if let Some(name) = caller.name()
+            && let Some(source) = maps.get(name)
+        {
+            let Some(loc) = source
+                .map
+                .locate(&source.text, caller.range(), caller.line())
+            else {
+                continue;
+            };
+            if callsites.contains(&(name.to_owned(), loc.line)) {
+                continue;
+            }
+            message.push_str(&format!("\n  called from {name}:{}", loc.line));
+            if let Some(column) = loc.column {
+                message.push_str(&format!(":{column}"));
+            }
+            callsites.push((name.to_owned(), loc.line));
+        }
+    }
+    if let Some(location) = location {
+        Error::Render {
+            template: template.to_owned(),
+            line: location.line,
+            message,
+        }
+    } else {
+        Error::RenderUnlocated {
+            template: template.to_owned(),
+            message,
+        }
+    }
 }
 
 fn require_value(value: Value) -> Result<Value, minijinja::Error> {
@@ -269,4 +465,19 @@ fn to_value(value: serde_json::Value) -> Result<Value, Error> {
                 .collect::<Result<Vec<_>, Error>>()?,
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, map_backend_error};
+    use std::collections::HashMap;
+
+    #[test]
+    fn backend_error_without_location_is_not_assigned_a_line() {
+        let backend = minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, "problem");
+        let error = map_backend_error(&backend, "example", &HashMap::new(), &[]);
+        assert!(
+            matches!(error, Error::RenderUnlocated { ref template, .. } if template == "example")
+        );
+    }
 }

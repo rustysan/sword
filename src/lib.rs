@@ -3,6 +3,7 @@ mod backend;
 mod config;
 mod error;
 mod parser;
+mod source_map;
 pub use config::Config;
 pub use error::Error;
 use serde::Serialize;
@@ -23,7 +24,7 @@ impl Sword {
         source: &str,
         data: &impl Serialize,
     ) -> Result<String, Error> {
-        backend::render(name, source, data, &self.config.roots)
+        backend::render(name, source, data, &self.config.roots, None)
     }
     /// Resolve a dotted view name under configured roots and render it.
     pub fn render(&self, name: &str, data: &impl Serialize) -> Result<String, Error> {
@@ -34,7 +35,9 @@ impl Sword {
         for root in &self.config.roots {
             let path = root.join(&relative);
             match std::fs::read_to_string(&path) {
-                Ok(source) => return self.render_source(name, &source, data),
+                Ok(source) => {
+                    return backend::render(name, &source, data, &self.config.roots, Some(path));
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(source) => return Err(Error::Io { path, source }),
             }

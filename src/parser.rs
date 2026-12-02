@@ -136,9 +136,17 @@ fn expression(name: &str, source: &str, pos: usize, value: &str) -> Result<(), E
     Ok(())
 }
 
-fn include(name: &str) -> String {
+fn line_column(source: &str, offset: usize) -> (usize, usize) {
+    let prefix = &source[..offset];
+    (
+        prefix.bytes().filter(|b| *b == b'\n').count() + 1,
+        prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1,
+    )
+}
+
+fn include(name: &str, line: usize, column: usize) -> String {
     format!(
-        "{{% set __sword_depth = __sword_enter(\"{name}\") %}}{{% include \"{name}\" %}}{{{{ __sword_exit(__sword_depth) }}}}"
+        "{{% set __sword_depth = __sword_enter(\"{name}\", {line}, {column}) %}}{{% include \"{name}\" %}}{{{{ __sword_exit(__sword_depth) }}}}"
     )
 }
 
@@ -261,6 +269,7 @@ fn component_tag(
     props.push(format!("__sword_attrs = {{{}}}", attributes.join(", ")));
     props.push("__sword_declared = []".to_owned());
     let component_name = format!("components.{tag}");
+    let (line, column) = line_column(source, start);
     let compiled = if paired {
         props.push("__sword_slot = \"\"".to_owned());
         format!("{{% with {} %}}{{% set slot %}}", props.join(", "))
@@ -270,10 +279,10 @@ fn component_tag(
             "{{% with {} %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}",
             props.join(", "),
             deferred.join(", "),
-            include(&component_name)
+            include(&component_name, line, column)
         )
     };
-    let close = paired.then(|| format!("{{% endset %}}{{% set slot = (__sword_slot ~ slot)|safe %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}", deferred.join(", "), include(&component_name)));
+    let close = paired.then(|| format!("{{% endset %}}{{% set slot = (__sword_slot ~ slot)|safe %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}", deferred.join(", "), include(&component_name, line, column)));
     Ok((compiled, component_name, i, close))
 }
 
@@ -458,10 +467,11 @@ fn preserve_lines(source: &str, from: usize, to: usize, output: &mut String, out
     }
 }
 
-pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
+pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::Translation, Error> {
+    let mut map = crate::source_map::SourceMap::new(source);
     let mut out = String::new();
     let mut stack: Vec<(&str, bool)> = Vec::new();
-    let mut components: Vec<(String, bool, String)> = Vec::new();
+    let mut components: Vec<(String, bool, String, usize, usize)> = Vec::new();
     let mut i = 0;
     while i < source.len() {
         let input_start = i;
@@ -479,6 +489,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
             }
             i += end;
             preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
             continue;
         }
         if rest.starts_with("<x-slot") {
@@ -511,7 +522,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
                 return Err(error(name, source, i, "invalid slot name"));
             }
             match components.last_mut() {
-                Some((_, active, _)) if !*active => *active = true,
+                Some((_, active, _, _, _)) if !*active => *active = true,
                 _ => {
                     return Err(error(
                         name,
@@ -524,16 +535,18 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
             out.push_str(&format!("{{% endset %}}{{% set __sword_slot = (__sword_slot ~ slot)|safe %}}{{% set {slot} %}}"));
             i = after_directive(source, i + end + 1);
             preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
             continue;
         }
         if rest.starts_with("</x-slot>") {
             match components.last_mut() {
-                Some((_, active, _)) if *active => *active = false,
+                Some((_, active, _, _, _)) if *active => *active = false,
                 _ => return Err(error(name, source, i, "unexpected slot closing tag")),
             }
             out.push_str("{% endset %}{% set slot %}");
             i = after_directive(source, i + "</x-slot>".len());
             preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
             continue;
         }
         if let Some(closing) = rest.strip_prefix("</x-") {
@@ -542,23 +555,28 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
                 .ok_or_else(|| error(name, source, i, "unclosed component closing tag"))?;
             let tag = &closing[..end];
             match components.pop() {
-                Some((component, false, close)) if component == format!("components.{tag}") => {
+                Some((component, false, close, start, content_start))
+                    if component == format!("components.{tag}") =>
+                {
+                    map.context(content_start..i, start);
                     out.push_str(&close);
                 }
                 _ => return Err(error(name, source, i, "mismatched component closing tag")),
             }
             i = after_directive(source, i + end + 5);
             preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
             continue;
         }
         if rest.starts_with("<x-") {
             let (compiled, component, end, close) = component_tag(name, source, i)?;
             if let Some(close) = close {
-                components.push((component, false, close));
+                components.push((component, false, close, i, end));
             }
             out.push_str(&compiled);
             i = after_directive(source, end);
             preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
             continue;
         }
         if rest.starts_with("{{") {
@@ -594,6 +612,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
             }
             i += end + 2;
             preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
             continue;
         }
         if rest.starts_with("{%") || rest.starts_with("{#") {
@@ -608,6 +627,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
             out.push('@');
             i += 2;
             preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
             continue;
         }
         if let Some(stripped) = rest.strip_prefix('@') {
@@ -711,8 +731,9 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
                     }
                     match dir {
                         "include" | "extends" => {
-                            if dir == "include" { out.push_str(&include(value)); }
-                            else { out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\") %}}{{% extends \"{value}\" %}}")); }
+                            let (line, column) = line_column(source, i);
+                            if dir == "include" { out.push_str(&include(value, line, column)); }
+                            else { out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\", {line}, {column}) %}}{{% extends \"{value}\" %}}")); }
                         }
                         "section" => {
                             stack.push(("section", false));
@@ -762,17 +783,20 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
                     out.push('@');
                     i += 1;
                     preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
             continue;
                 }
             }
             i = after_directive(source, end);
             preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
             continue;
         }
         let ch = rest.chars().next().expect("nonempty");
         out.push(ch);
         i += ch.len_utf8();
         preserve_lines(source, input_start, i, &mut out, output_start);
+        map.record(input_start, i, &out, output_start);
     }
     if !components.is_empty() {
         return Err(error(name, source, source.len(), "unclosed component tag"));
@@ -780,5 +804,5 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
     if !stack.is_empty() {
         return Err(error(name, source, source.len(), "unclosed directive"));
     }
-    Ok(out)
+    Ok(crate::source_map::Translation { text: out, map })
 }

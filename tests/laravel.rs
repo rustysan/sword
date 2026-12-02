@@ -186,3 +186,35 @@ async fn bound_expression_errors_and_null_values_cross_the_laravel_boundary() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn nested_template_error_reports_its_original_file_and_line() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create();
+    app.scope(async || {
+        let error = view("source-parent", ()).render().unwrap_err();
+        let template = error
+            .downcast_ref::<laravel::view::TemplateError>()
+            .expect("Laravel TemplateError");
+        assert!(
+            template
+                .path()
+                .ends_with("resources/views/source-child.sword.html"),
+            "{}",
+            template.path().display()
+        );
+        assert_eq!(template.line_number(), Some(2));
+        assert!(
+            template
+                .to_string()
+                .contains("source-parent.sword.html:2:1"),
+            "{template}"
+        );
+    })
+    .await;
+}

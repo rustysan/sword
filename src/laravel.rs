@@ -31,39 +31,52 @@ impl Engine for SwordEngine {
             data.insert("__sword_csrf".into(), session.token().into());
         }
         let finder = template.finder().clone();
-        let rendered =
-            crate::backend::render_with_loader(template.name(), &source, &data, move |name| {
+        let rendered = crate::backend::render_with_loader(
+            template.name(),
+            &source,
+            &data,
+            Some(template.path().to_path_buf()),
+            move |name| {
                 let file = finder.find_with(name, &["sword.html"]).map_err(|e| {
                     minijinja::Error::new(minijinja::ErrorKind::TemplateNotFound, e.to_string())
                 })?;
+                let path = file.path.clone();
                 file.contents()
-                    .map(|source| Some(source.into_owned()))
+                    .map(|source| {
+                        Some(crate::backend::TemplateSource {
+                            text: source.into_owned(),
+                            path: Some(path),
+                        })
+                    })
                     .map_err(|e| {
                         minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, e.to_string())
                     })
-            })
-            .map_err(|error| {
-                let (failed_name, line) = match &error {
-                    crate::Error::Syntax { template, line, .. }
-                    | crate::Error::Render { template, line, .. } => {
-                        (Some(template.as_str()), *line)
-                    }
-                    _ => (None, 1),
-                };
-                let dependency = failed_name
-                    .filter(|name| *name != template.name())
-                    .and_then(|name| template.finder().find_with(name, &["sword.html"]).ok());
-                let path = dependency
-                    .as_ref()
-                    .map_or_else(|| template.path().to_path_buf(), |file| file.path.clone());
-                let contents = dependency
-                    .and_then(|file| file.contents().ok())
-                    .unwrap_or_else(|| source.clone());
-                TemplateError::new(error.to_string(), path)
-                    .line(line)
-                    .contents(contents)
-                    .caused_by(error)
-            })?;
+            },
+        )
+        .map_err(|error| {
+            let (failed_name, line) = match &error {
+                crate::Error::Syntax { template, line, .. }
+                | crate::Error::Render { template, line, .. } => {
+                    (Some(template.as_str()), Some(*line))
+                }
+                crate::Error::RenderUnlocated { template, .. } => (Some(template.as_str()), None),
+                _ => (None, None),
+            };
+            let dependency = failed_name
+                .filter(|name| *name != template.name())
+                .and_then(|name| template.finder().find_with(name, &["sword.html"]).ok());
+            let path = dependency
+                .as_ref()
+                .map_or_else(|| template.path().to_path_buf(), |file| file.path.clone());
+            let contents = dependency
+                .and_then(|file| file.contents().ok())
+                .unwrap_or_else(|| source.clone());
+            let mut mapped = TemplateError::new(error.to_string(), path).contents(contents);
+            if let Some(line) = line {
+                mapped = mapped.line(line);
+            }
+            mapped.caused_by(error)
+        })?;
         Ok(Html::raw(rendered))
     }
 }

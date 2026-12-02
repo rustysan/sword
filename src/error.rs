@@ -26,6 +26,9 @@ pub enum Error {
         line: usize,
         message: String,
     },
+    /// A backend error whose original line is unavailable.
+    #[error("{template}: {message}")]
+    RenderUnlocated { template: String, message: String },
     #[error("template dependency cycle: {0}")]
     Cycle(String),
     #[error("template dependency depth exceeds 64 at {0}")]
