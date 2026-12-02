@@ -205,3 +205,52 @@ fn nested_components_inside_named_slots_keep_markup_and_escape_values() {
             .is_err()
     );
 }
+
+#[test]
+fn component_declared_defaults_apply_only_when_prop_is_absent() {
+    use rust_avel_sword::Config;
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    let template = "<x-notice>One</x-notice><x-notice type=\"warning\">Two</x-notice>";
+    let html = engine
+        .render_source("page", template, &json!({"type":"caller"}))
+        .unwrap();
+    assert_eq!(
+        html,
+        "<div class=\"info\">One</div>\n<div class=\"warning\">Two</div>\n"
+    );
+}
+
+#[test]
+fn component_attributes_merge_and_escape() {
+    use rust_avel_sword::Config;
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    let html = engine
+        .render_source(
+            "button",
+            "<x-button type=\"submit\" class=\"primary\" :id=\"id\">OK</x-button>",
+            &json!({"id":"x\"<"}),
+        )
+        .unwrap();
+    assert_eq!(
+        html.trim(),
+        "<button type=\"submit\" class=\"base primary\" id=\"x&quot;&lt;\">OK</button>"
+    );
+}
+
+#[test]
+fn invalid_attribute_names_are_not_rendered_as_trusted_markup() {
+    let result = Sword::default().render_source(
+        "unsafe",
+        "{{ attributes }}",
+        &json!({"__sword_attrs":{"onload=\"x\"":"value"},"__sword_declared":[]}),
+    );
+    assert!(result.is_err());
+}

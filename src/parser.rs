@@ -146,6 +146,8 @@ fn component_tag(
         return Err(error(name, source, start, "invalid component name"));
     }
     let mut props = Vec::new();
+    let mut prop_names = Vec::new();
+    let mut attributes = Vec::new();
     let mut paired = false;
     let mut seen = std::collections::HashSet::new();
     loop {
@@ -174,7 +176,8 @@ fn component_tag(
         {
             i += 1;
         }
-        let prop = source[prop_start..i].replace('-', "_");
+        let attribute_name = &source[prop_start..i];
+        let prop = attribute_name.replace('-', "_");
         if prop.is_empty()
             || prop.as_bytes()[0].is_ascii_digit()
             || prop == "slot"
@@ -229,9 +232,17 @@ fn component_tag(
         } else {
             serde_json::to_string(value)?
         };
+        prop_names.push(serde_json::to_string(&prop)?);
+        attributes.push(format!(
+            "{}: {value}",
+            serde_json::to_string(attribute_name)?
+        ));
         props.push(format!("{prop} = {value}"));
         i += 1;
     }
+    props.push(format!("__sword_props = [{}]", prop_names.join(", ")));
+    props.push(format!("__sword_attrs = {{{}}}", attributes.join(", ")));
+    props.push("__sword_declared = []".to_owned());
     let component_name = format!("components.{tag}");
     let compiled = if paired {
         props.push("__sword_slot = \"\"".to_owned());
@@ -244,6 +255,159 @@ fn component_tag(
         )
     };
     Ok((compiled, component_name, i, paired))
+}
+
+fn prop_defaults(name: &str, source: &str, pos: usize, argument: &str) -> Result<String, Error> {
+    if !name.starts_with("components.") {
+        return Err(error(
+            name,
+            source,
+            pos,
+            "@props is only valid in components",
+        ));
+    }
+    let list = argument
+        .trim()
+        .strip_prefix('[')
+        .and_then(|v| v.strip_suffix(']'))
+        .ok_or_else(|| error(name, source, pos, "@props expects a list"))?;
+    let mut entries = Vec::new();
+    let mut start = 0;
+    let mut quote = None;
+    let mut escape = false;
+    let mut depth = 0usize;
+    for (i, c) in list.char_indices() {
+        if let Some(q) = quote {
+            if escape {
+                escape = false;
+            } else if c == '\\' {
+                escape = true;
+            } else if c == q {
+                quote = None;
+            }
+        } else {
+            match c {
+                '\'' | '"' => quote = Some(c),
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    entries.push(&list[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if quote.is_some() || depth != 0 {
+        return Err(error(name, source, pos, "malformed @props list"));
+    }
+    entries.push(&list[start..]);
+    let mut seen = std::collections::HashSet::new();
+    let mut output = String::new();
+    let mut declared = Vec::new();
+    for item in entries {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let (key, default) = item
+            .split_once("=>")
+            .map_or((item, None), |(a, b)| (a.trim(), Some(b.trim())));
+        if key.len() < 2
+            || !((key.starts_with('\'') && key.ends_with('\''))
+                || (key.starts_with('"') && key.ends_with('"')))
+        {
+            return Err(error(name, source, pos, "prop name must be quoted"));
+        }
+        let prop = &key[1..key.len() - 1];
+        if prop.is_empty()
+            || prop == "slot"
+            || prop.starts_with("__sword")
+            || prop.as_bytes()[0].is_ascii_digit()
+            || !prop.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || !seen.insert(prop)
+        {
+            return Err(error(
+                name,
+                source,
+                pos,
+                "invalid or duplicate declared prop",
+            ));
+        }
+        declared.push(serde_json::to_string(&prop.replace('_', "-"))?);
+        if let Some(default) = default {
+            expression(name, source, pos, default)?;
+            output.push_str(&format!("{{% if \"{prop}\" not in __sword_props %}}{{% set {prop} = {default} %}}{{% endif %}}"));
+        }
+    }
+    Ok(format!(
+        "{{% set __sword_declared = [{}] %}}{output}",
+        declared.join(", ")
+    ))
+}
+
+fn attribute_expression(
+    name: &str,
+    source: &str,
+    pos: usize,
+    input: &str,
+) -> Result<Option<String>, Error> {
+    let value = input.trim();
+    if value == "attributes" {
+        return Ok(Some(
+            "{{ __sword_render_attributes(__sword_attrs, __sword_declared, {}) }}".to_owned(),
+        ));
+    }
+    let Some(body) = value
+        .strip_prefix("attributes.merge(")
+        .and_then(|v| v.strip_suffix(')'))
+    else {
+        return Ok(None);
+    };
+    let body = body
+        .trim()
+        .strip_prefix('[')
+        .and_then(|v| v.strip_suffix(']'))
+        .ok_or_else(|| {
+            error(
+                name,
+                source,
+                pos,
+                "attribute merge expects a list of defaults",
+            )
+        })?;
+    let mut pairs = Vec::new();
+    for item in body.split(',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let (key, default) = item
+            .split_once("=>")
+            .ok_or_else(|| error(name, source, pos, "invalid attribute default"))?;
+        let key = key.trim();
+        if key.len() < 2
+            || !((key.starts_with('\'') && key.ends_with('\''))
+                || (key.starts_with('"') && key.ends_with('"')))
+        {
+            return Err(error(name, source, pos, "attribute name must be quoted"));
+        }
+        let key = &key[1..key.len() - 1];
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        {
+            return Err(error(name, source, pos, "invalid attribute name"));
+        }
+        let default = default.trim();
+        expression(name, source, pos, default)?;
+        pairs.push(format!("{}: {default}", serde_json::to_string(key)?));
+    }
+    Ok(Some(format!(
+        "{{{{ __sword_render_attributes(__sword_attrs, __sword_declared, {{{}}}) }}}}",
+        pairs.join(", ")
+    )))
 }
 
 pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>), Error> {
@@ -369,8 +533,12 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
             if end >= bytes.len() {
                 return Err(error(name, source, i, "unclosed interpolation"));
             }
-            expression(name, source, i + 2, &rest[2..end])?;
-            out.push_str(&rest[..end + 2]);
+            if let Some(translated) = attribute_expression(name, source, i + 2, &rest[2..end])? {
+                out.push_str(&translated);
+            } else {
+                expression(name, source, i + 2, &rest[2..end])?;
+                out.push_str(&rest[..end + 2]);
+            }
             i += end + 2;
             continue;
         }
@@ -430,6 +598,11 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                             out.push_str(&format!("{{% for {} in {} %}}", var.trim(), iter.trim()));
                         }
                     }
+                }
+                "props" => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    out.push_str(&prop_defaults(name, source, i, arg)?);
                 }
                 "error" => {
                     let (arg, next) = argument(name, source, end)?;

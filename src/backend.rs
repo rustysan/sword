@@ -45,6 +45,7 @@ pub(crate) fn render_with_loader(
     env.set_auto_escape_callback(|_| AutoEscape::Html);
     env.set_undefined_behavior(UndefinedBehavior::Strict);
     env.set_keep_trailing_newline(true);
+    env.add_function("__sword_render_attributes", render_attributes);
     env.add_global(
         "errors",
         Value::from_iter(std::iter::empty::<(String, Value)>()),
@@ -106,6 +107,74 @@ fn collect(
     active.pop();
     templates.insert(name.to_owned(), translated);
     Ok(())
+}
+
+fn render_attributes(
+    supplied: Value,
+    declared: Value,
+    defaults: Value,
+) -> Result<Value, minijinja::Error> {
+    fn map(value: &Value) -> Result<std::collections::BTreeMap<String, Value>, minijinja::Error> {
+        value
+            .try_iter()?
+            .map(|key| Ok((key.to_string(), value.get_item(&key)?)))
+            .collect()
+    }
+    let declared = declared
+        .try_iter()?
+        .map(|key| key.to_string())
+        .collect::<Vec<_>>();
+    let mut defaults = map(&defaults)?;
+    for (name, value) in map(&supplied)? {
+        if declared.contains(&name) {
+            continue;
+        }
+        if name == "class"
+            && let Some(existing) = defaults.get(&name).filter(|v| !v.is_none())
+        {
+            defaults.insert(name, Value::from(format!("{} {}", existing, value)));
+            continue;
+        }
+        defaults.insert(name, value);
+    }
+    let mut output = String::new();
+    for (name, value) in defaults {
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        {
+            return Err(minijinja::Error::new(
+                minijinja::ErrorKind::InvalidOperation,
+                "invalid attribute name",
+            ));
+        }
+        if value.is_none()
+            || (value.kind() == minijinja::value::ValueKind::Bool && !value.is_true())
+        {
+            continue;
+        }
+        if !output.is_empty() {
+            output.push(' ');
+        }
+        output.push_str(&name);
+        if value.kind() == minijinja::value::ValueKind::Bool {
+            continue;
+        }
+        output.push_str("=\"");
+        for c in value.to_string().chars() {
+            match c {
+                '&' => output.push_str("&amp;"),
+                '<' => output.push_str("&lt;"),
+                '>' => output.push_str("&gt;"),
+                '"' => output.push_str("&quot;"),
+                '\'' => output.push_str("&#39;"),
+                _ => output.push(c),
+            }
+        }
+        output.push('"');
+    }
+    Ok(Value::from_safe_string(output))
 }
 
 fn to_value(value: serde_json::Value) -> Result<Value, Error> {
