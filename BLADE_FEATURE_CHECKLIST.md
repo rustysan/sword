@@ -24,7 +24,7 @@ Sword expressions use `name` and `user.email`, not PHP's `$name` and `$user->ema
 - [x] **Supported:** `@unless` / `@endunless` use Sword truthiness.
 - [x] **Supported:** `@isset` / `@endisset` check for a defined, non-null value. An evaluated missing base in a nested lookup remains an error.
 - [x] **Supported:** standalone `@empty` / `@endempty` checks missing or false values under Sword truthiness; `@empty` also serves as the `@forelse` branch.
-- [ ] **Not supported:** `@switch`, `@case`, `@break`, `@default`, and `@endswitch`.
+- [x] **Supported:** `@switch(expr)`, `@case(value)`, `@default`, and `@endswitch`, with Blade's fallthrough and `@break` / `@break(condition)`. Cases compare with Sword equality (`1` does not equal `"1"`), `@default` must be last, and `@break` must be directly inside a case. `@continue` inside a switch continues the enclosing loop, where PHP treats it as `break`.
 - [ ] **Partial:** `@auth` / `@endauth` and `@guest` / `@endguest` are unavailable; pass an authentication boolean from Rust and use `@if`.
 - [ ] **Partial:** `@can`, `@elsecan`, and `@endcan` are unavailable; authorize in Rust and pass the result to the view.
 - [ ] **Partial:** `@cannot`, `@elsecannot`, and `@endcannot` are unavailable; authorize in Rust and pass the result to the view.

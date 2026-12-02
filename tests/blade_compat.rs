@@ -12,7 +12,7 @@ fn blade_reference_cases_match_byte_for_byte() {
     let sword = Sword::new(Config {
         roots: vec![base.join("sword")],
     });
-    let cases: [(&str, Value); 17] = [
+    let cases: [(&str, Value); 18] = [
         (
             "page",
             json!({"customer":"<Ada>","title":"Caller title","level":"urgent"}),
@@ -27,6 +27,10 @@ fn blade_reference_cases_match_byte_for_byte() {
         ),
         ("slot-shorthand", json!({"name":"<Ada>"})),
         ("class-style", json!({"bold":true,"error":false})),
+        (
+            "switch",
+            json!({"rows":[1,2,3,"x",5,9],"mode":"a","skip":false}),
+        ),
         ("loops", json!({"groups":[["a","b"],[]]})),
         (
             "bags",

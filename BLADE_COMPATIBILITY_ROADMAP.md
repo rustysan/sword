@@ -18,7 +18,7 @@ Deliver the small, high-use features that can be expressed using the existing re
 - [x] Add `@verbatim` / `@endverbatim` and the literal-echo form `@{{ ... }}` without parsing their protected contents as Sword expressions.
 - [x] Add `@class` and `@style` after defining accepted Sword expressions, condition handling, attribute escaping, and ordering.
 - [x] Add `@continue` and `@break`, including conditional forms and nested-loop behavior.
-- [ ] Decide whether `@switch` should share `@break` syntax, then implement `@switch`, `@case`, `@default`, and `@endswitch`. `@break` is currently accepted only inside loops.
+- [x] Decide whether `@switch` should share `@break` syntax, then implement `@switch`, `@case`, `@default`, and `@endswitch`. Decision: share it. Blade compiles to a PHP `switch`, so a case falls through until `@break`, and grouped cases depend on that; Sword keeps those semantics and compares byte for byte with Blade.
 
 Acceptance: test nesting, malformed directives, quoted text, source locations, and escaping through the public render API. Add paired Blade fixtures for the behaviors promised to match Blade, including intentional differences in truthiness or expression syntax.
 

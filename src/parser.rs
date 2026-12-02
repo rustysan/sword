@@ -573,11 +573,25 @@ fn preserve_lines(source: &str, from: usize, to: usize, output: &mut String, out
     }
 }
 
+/// Translation state for one open `@switch`.
+struct Switch {
+    /// Source offset of the `@switch`, which names its generated variables.
+    id: usize,
+    /// Source offset just after the `@switch(...)` argument list.
+    after: usize,
+    /// A `@case` or `@default` has begun.
+    started: bool,
+    /// Generated `{% if %}` blocks open in the current case body.
+    open: usize,
+    default_seen: bool,
+}
+
 pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::Translation, Error> {
     let mut map = crate::source_map::SourceMap::new(source);
     let mut out = String::new();
     let mut stack: Vec<(&str, bool)> = Vec::new();
     let mut slot_names: Vec<String> = Vec::new();
+    let mut switches: Vec<Switch> = Vec::new();
     let mut pushes: Vec<(String, usize)> = Vec::new();
     let mut sections: Vec<(String, usize)> = Vec::new();
     let mut components: Vec<(String, bool, String, usize, usize)> = Vec::new();
@@ -830,6 +844,14 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
             let dir = &rest[1..1 + len];
             let mut end = i + 1 + len;
             let has_args = source[end..].trim_start().starts_with('(');
+            // `me@default.org` is an address, not a directive: a name glued to a preceding
+            // word and continued by an identifier character or dot stays text.
+            let glued = source[..i]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                && source[end..]
+                    .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'));
             match dir {
                 "if" | "elseif" | "foreach" | "forelse" => {
                     let (arg, next) = argument(name, source, end)?;
@@ -870,15 +892,111 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                     }
                 }
                 "break" | "continue" => {
-                    let in_loop = stack.iter().rev().any(|(kind, empty)| *kind == "foreach" || (*kind == "forelse" && !*empty));
-                    if !in_loop { return Err(error(name, source, i, "loop control outside a loop")); }
-                    if source[end..].trim_start().starts_with('(') {
+                    let is_loop = |(kind, empty): &&(&str, bool)| {
+                        *kind == "foreach" || (*kind == "forelse" && !*empty)
+                    };
+                    // `@break` ends the nearest loop or `@switch`; `@continue` always
+                    // continues the nearest loop, even from inside a `@switch`.
+                    let nearest = stack
+                        .iter()
+                        .rev()
+                        .find(|entry| is_loop(entry) || entry.0 == "switch")
+                        .map(|entry| entry.0);
+                    let condition = if has_args {
                         let (arg, next) = argument(name, source, end)?;
                         end = next;
                         expression(name, source, i, arg)?;
-                        out.push_str(&format!("{{% if {arg} %}}{{% {dir} %}}{{% endif %}}"));
+                        Some(arg)
                     } else {
-                        out.push_str(&format!("{{% {dir} %}}"));
+                        None
+                    };
+                    if dir == "break" && nearest == Some("switch") {
+                        if !matches!(stack.last(), Some(("switch", _))) {
+                            return Err(error(
+                                name,
+                                source,
+                                i,
+                                "@break in a @switch must be directly inside a @case or @default",
+                            ));
+                        }
+                        let state = switches.last_mut().expect("switch state matches stack");
+                        if !state.started {
+                            return Err(error(name, source, i, "@break before the first @case"));
+                        }
+                        state.open += 1;
+                        let id = state.id;
+                        if let Some(condition) = condition {
+                            out.push_str(&format!("{{% if {condition} %}}{{% set __sword_sd_{id} = true %}}{{% endif %}}{{% if not __sword_sd_{id} %}}"));
+                        } else {
+                            out.push_str(&format!("{{% set __sword_sd_{id} = true %}}{{% if not __sword_sd_{id} %}}"));
+                        }
+                    } else {
+                        if !stack.iter().any(|entry| is_loop(&entry)) {
+                            return Err(error(name, source, i, "loop control outside a loop"));
+                        }
+                        match condition {
+                            Some(condition) => out.push_str(&format!("{{% if {condition} %}}{{% {dir} %}}{{% endif %}}")),
+                            None => out.push_str(&format!("{{% {dir} %}}")),
+                        }
+                    }
+                }
+                "switch" if has_args => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    expression(name, source, i, arg)?;
+                    stack.push(("switch", false));
+                    switches.push(Switch { id: i, after: end, started: false, open: 0, default_seen: false });
+                    // Whitespace before the first case is rendered inside a block that never runs.
+                    out.push_str(&format!("{{% set __sword_sv_{i} = ({arg}) %}}{{% set __sword_sm_{i} = false %}}{{% set __sword_sd_{i} = false %}}{{% if false %}}"));
+                }
+                "case" | "default" if (dir == "case" && has_args) || (dir == "default" && !glued) => {
+                    if !matches!(stack.last(), Some(("switch", _))) {
+                        return Err(error(name, source, i, "@case and @default must be directly inside a @switch"));
+                    }
+                    let argument = if dir == "case" {
+                        let (arg, next) = argument(name, source, end)?;
+                        end = next;
+                        expression(name, source, i, arg)?;
+                        Some(arg)
+                    } else {
+                        None
+                    };
+                    let state = switches.last_mut().expect("switch state matches stack");
+                    if state.default_seen {
+                        return Err(error(name, source, i, "@default must be the last case"));
+                    }
+                    if state.started {
+                        out.push_str(&"{% endif %}".repeat(state.open));
+                    } else {
+                        if !source[state.after..i].trim().is_empty() {
+                            return Err(error(name, source, i, "only whitespace may appear between @switch and its first @case"));
+                        }
+                        out.push_str("{% endif %}");
+                        state.started = true;
+                    }
+                    state.open = 1;
+                    let id = state.id;
+                    match argument {
+                        Some(arg) => out.push_str(&format!("{{% if not __sword_sd_{id} and (__sword_sm_{id} or __sword_sv_{id} == ({arg})) %}}{{% set __sword_sm_{id} = true %}}")),
+                        None => {
+                            state.default_seen = true;
+                            out.push_str(&format!("{{% if not __sword_sd_{id} %}}"));
+                        }
+                    }
+                }
+                "endswitch" if !glued => {
+                    if !matches!(stack.last(), Some(("switch", _))) {
+                        return Err(error(name, source, i, "unexpected @endswitch"));
+                    }
+                    stack.pop();
+                    let state = switches.pop().expect("switch state matches stack");
+                    if state.started {
+                        out.push_str(&"{% endif %}".repeat(state.open));
+                    } else {
+                        if !source[state.after..i].trim().is_empty() {
+                            return Err(error(name, source, i, "only whitespace may appear between @switch and its first @case"));
+                        }
+                        out.push_str("{% endif %}");
                     }
                 }
                 // Without an argument list these are ordinary text, such as `me@required.dev`.

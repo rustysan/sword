@@ -46,6 +46,7 @@ $cases = [
     'stacks-nested' => [],
     'common-directives' => ['active' => false, 'flag' => true, 'value' => 'yes', 'empty' => [], 'items' => [1,2,3,4]],
     'slot-shorthand' => ['name' => '<Ada>'],
+    'switch' => ['rows' => [1, 2, 3, 'x', 5, 9], 'mode' => 'a', 'skip' => false],
     'class-style' => ['bold' => true, 'error' => false],
     'loops' => ['groups' => [['a', 'b'], []]],
     'bags' => ['errors' => (new \Illuminate\Support\ViewErrorBag())->put('default', new \Illuminate\Support\MessageBag(['email' => ['<register>']]))->put('login', new \Illuminate\Support\MessageBag(['email' => ['<login>']]))],
