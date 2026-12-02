@@ -682,16 +682,28 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                 "error" => {
                     let (arg, next) = argument(name, source, end)?;
                     end = next;
-                    let field = arg.trim();
-                    if field.len() < 2 || !((field.starts_with('\'') && field.ends_with('\'')) || (field.starts_with('"') && field.ends_with('"'))) {
-                        return Err(error(name, source, i, "expected a quoted validation field"));
+                    let mut args = arg.split(',').map(str::trim);
+                    let field = args.next().unwrap_or_default();
+                    let bag = args.next();
+                    if args.next().is_some() {
+                        return Err(error(name, source, i, "expected a field and optional validation bag"));
                     }
-                    let field = &field[1..field.len() - 1];
-                    if field.is_empty() || !field.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
-                        return Err(error(name, source, i, "invalid validation field"));
-                    }
+                    let literal = |value: &str| -> Option<String> {
+                        if value.len() < 2 || !((value.starts_with('\'') && value.ends_with('\'')) || (value.starts_with('"') && value.ends_with('"'))) {
+                            return None;
+                        }
+                        let value = &value[1..value.len()-1];
+                        (!value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))).then(|| value.to_owned())
+                    };
+                    let field = literal(field).ok_or_else(|| error(name, source, i, "invalid quoted validation field"))?;
+                    let bag = bag.map(|value| literal(value).ok_or_else(|| error(name, source, i, "invalid quoted validation bag"))).transpose()?;
+                    let values = match bag.as_deref() {
+                        None | Some("default") => format!("errors[\"{field}\"]"),
+                        Some(bag) => format!("form_errors[\"{bag}\"][\"{field}\"]"),
+                    };
+                    let bag_guard = bag.as_deref().filter(|bag| *bag != "default").map(|bag| format!("form_errors[\"{bag}\"] is defined and ")).unwrap_or_default();
                     stack.push(("error", false));
-                    out.push_str(&format!("{{% if errors[\"{field}\"] is defined and errors[\"{field}\"] %}}{{% with message = errors[\"{field}\"][0] %}}"));
+                    out.push_str(&format!("{{% if {bag_guard}{values} is defined and {values} %}}{{% with message = {values}[0] %}}"));
                 }
                 "enderror" => {
                     if !matches!(stack.pop(), Some(("error", _))) { return Err(error(name, source, i, "unexpected @enderror")); }
@@ -804,5 +816,6 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
     if !stack.is_empty() {
         return Err(error(name, source, source.len(), "unclosed directive"));
     }
+    map.rewrite_loop_fields(&mut out);
     Ok(crate::source_map::Translation { text: out, map })
 }

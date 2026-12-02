@@ -40,6 +40,8 @@ $container->instance('blade.compiler', $compiler);
 $container->instance('files', $files);
 
 $cases = [
+    'loops' => ['groups' => [['a', 'b'], []]],
+    'bags' => ['errors' => (new \Illuminate\Support\ViewErrorBag())->put('default', new \Illuminate\Support\MessageBag(['email' => ['<register>']]))->put('login', new \Illuminate\Support\MessageBag(['email' => ['<login>']]))],
     'page' => ['customer' => '<Ada>', 'title' => 'Caller title', 'level' => 'urgent'],
     'defaults' => [],
     'overrides' => ['level' => 'warning'],

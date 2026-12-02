@@ -30,6 +30,117 @@ impl SourceMap {
         }
     }
 
+    pub fn rewrite_loop_fields(&mut self, text: &mut String) {
+        let mut edits = Vec::new();
+        let mut i = 0;
+        let mut tag = false;
+        let mut quote = None;
+        let mut escaped = false;
+        while i < text.len() {
+            let tail = &text[i..];
+            if !tag && (tail.starts_with("{{") || tail.starts_with("{%")) {
+                tag = true;
+                i += 2;
+                continue;
+            }
+            if tag && quote.is_none() && (tail.starts_with("}}") || tail.starts_with("%}")) {
+                tag = false;
+                i += 2;
+                continue;
+            }
+            let c = tail.chars().next().unwrap();
+            if let Some(q) = quote {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == q {
+                    quote = None;
+                }
+            } else if tag && (c == '\'' || c == '"') {
+                quote = Some(c);
+            } else if tag {
+                let mut replaced = false;
+                for (from, to) in [
+                    ("loop.iteration", "loop.index"),
+                    ("loop.index", "loop.index0"),
+                ] {
+                    let before = text[..i].chars().next_back();
+                    let after = tail.strip_prefix(from).and_then(|s| s.chars().next());
+                    if tail.starts_with(from)
+                        && !before
+                            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.')
+                        && !after.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                    {
+                        replaced = true;
+                        edits.push((i, from.len(), to));
+                        i += from.len();
+                        break;
+                    }
+                }
+                if replaced {
+                    continue;
+                }
+            }
+            i += c.len_utf8();
+        }
+        for (at, old_len, replacement) in edits.into_iter().rev() {
+            let end = at + old_len;
+            let delta = replacement.len() as isize - old_len as isize;
+            let mut mapped = Vec::new();
+            for span in self.spans.drain(..) {
+                if span.generated.end <= at {
+                    mapped.push(span);
+                    continue;
+                }
+                if span.generated.start >= end {
+                    mapped.push(Span {
+                        generated: span.generated.start.checked_add_signed(delta).unwrap()
+                            ..span.generated.end.checked_add_signed(delta).unwrap(),
+                        ..span
+                    });
+                    continue;
+                }
+                if span.exact {
+                    if span.generated.start < at {
+                        mapped.push(Span {
+                            generated: span.generated.start..at,
+                            original: span.original,
+                            exact: true,
+                        });
+                    }
+                    let start = span.generated.start.max(at);
+                    mapped.push(Span {
+                        generated: at..at + replacement.len(),
+                        original: span.original + start - span.generated.start,
+                        exact: false,
+                    });
+                    if span.generated.end > end {
+                        mapped.push(Span {
+                            generated: at + replacement.len()
+                                ..span.generated.end.checked_add_signed(delta).unwrap(),
+                            original: span.original + end - span.generated.start,
+                            exact: true,
+                        });
+                    }
+                } else {
+                    mapped.push(Span {
+                        generated: span.generated.start.min(at)
+                            ..span
+                                .generated
+                                .end
+                                .checked_add_signed(delta)
+                                .unwrap()
+                                .max(at + replacement.len()),
+                        ..span
+                    });
+                }
+            }
+            self.spans = mapped;
+            text.replace_range(at..end, replacement);
+        }
+    }
+
     pub fn record(&mut self, from: usize, to: usize, output: &str, output_from: usize) {
         let generated = output_from..output.len();
         if generated.is_empty() {

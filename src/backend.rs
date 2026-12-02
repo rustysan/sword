@@ -84,6 +84,10 @@ pub(crate) fn render_with_loader(
         "errors",
         Value::from_iter(std::iter::empty::<(String, Value)>()),
     );
+    env.add_global(
+        "form_errors",
+        Value::from_iter(std::iter::empty::<(String, Value)>()),
+    );
     let entering = Arc::clone(&state);
     env.add_function(
         "__sword_enter",

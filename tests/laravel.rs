@@ -218,3 +218,45 @@ async fn nested_template_error_reports_its_original_file_and_line() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn flashed_named_form_errors_reach_normal_sword_views() {
+    use laravel::{
+        http::Redirect, routing::Router, testing::MakesHttpRequests, validation::InvalidInput,
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_BASE_PATH", root.to_str().unwrap()),
+            ("SESSION_DRIVER", "memory"),
+        ]))
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+        })
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/forms", || async { view("named-bags", ()) });
+                route.get("/flash-forms", || async {
+                    Redirect::to("/forms")
+                        .with_errors(InvalidInput::new().with("email", "<register>"))
+                        .with_errors(
+                            InvalidInput::new()
+                                .with("email", "<login>")
+                                .for_form("login"),
+                        )
+                });
+            });
+        })
+        .create();
+    let flashed = app.get("/flash-forms").await;
+    let response = app.get("/forms").with_cookies_from(&flashed).await;
+    assert_eq!(
+        response.assert_ok().text().trim(),
+        "<form><b>&lt;register&gt;</b></form><form><b>&lt;login&gt;</b></form>"
+    );
+}
