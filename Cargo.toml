@@ -1,0 +1,21 @@
+[package]
+name = "rust-avel-sword"
+version = "0.1.0"
+description = "Blade-inspired HTML templates for Rust"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository = "https://github.com/rust-avel/sword"
+readme = "README.md"
+publish = false
+
+[features]
+default = []
+laravel = ["dep:laravel"]
+
+[dependencies]
+minijinja = { version = "2", features = ["loader"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, optional = true }
