@@ -439,6 +439,106 @@ fn attribute_expression(
     )))
 }
 
+/// Split a bracket-free list at top-level commas, ignoring commas in quotes or brackets.
+fn split_list(list: &str) -> Option<Vec<&str>> {
+    let mut items = Vec::new();
+    let (mut start, mut depth, mut quote) = (0, 0usize, None);
+    for (i, c) in list.char_indices() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth = depth.checked_sub(1)?,
+                ',' if depth == 0 => {
+                    items.push(&list[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            },
+        }
+    }
+    (quote.is_none() && depth == 0).then(|| {
+        items.push(&list[start..]);
+        items
+    })
+}
+
+/// Translate `@class([...])` or `@style([...])` into an escaped attribute.
+///
+/// Each item is a quoted literal, optionally followed by `=> condition`; an item is kept
+/// when it has no condition or its condition is truthy. Styles end with `;` and are
+/// separated by a space, matching Blade.
+fn css_attribute(
+    name: &str,
+    source: &str,
+    pos: usize,
+    attribute: &str,
+    argument: &str,
+) -> Result<String, Error> {
+    let list = argument
+        .trim()
+        .strip_prefix('[')
+        .and_then(|v| v.strip_suffix(']'))
+        .ok_or_else(|| error(name, source, pos, "expected a list"))?;
+    let items = split_list(list).ok_or_else(|| error(name, source, pos, "malformed list"))?;
+    let mut pieces = Vec::new();
+    for item in items
+        .into_iter()
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+    {
+        let quote = item.chars().next().filter(|c| matches!(c, '\'' | '"'));
+        let close = quote.and_then(|q| item[1..].find(q));
+        let (Some(_), Some(close)) = (quote, close) else {
+            return Err(error(
+                name,
+                source,
+                pos,
+                "list items must start with a quoted string",
+            ));
+        };
+        let literal = &item[1..1 + close];
+        if literal.contains('\\') || literal.is_empty() {
+            return Err(error(name, source, pos, "invalid quoted string in list"));
+        }
+        let rest = item[close + 2..].trim();
+        let condition = match rest.strip_prefix("=>") {
+            Some(condition) => {
+                expression(name, source, pos, condition)?;
+                Some(condition.trim())
+            }
+            None if rest.is_empty() => None,
+            None => {
+                return Err(error(
+                    name,
+                    source,
+                    pos,
+                    "expected '=>' after the quoted string",
+                ));
+            }
+        };
+        let mut text = literal.to_owned();
+        if attribute == "style" && !text.ends_with(';') {
+            text.push(';');
+        }
+        let text = serde_json::to_string(&text)?;
+        pieces.push(match condition {
+            Some(condition) => format!("({text} if ({condition}) else none)"),
+            None => text,
+        });
+    }
+    let separator = " ";
+    Ok(format!(
+        "{attribute}=\"{{{{ [{}]|select|join(\"{separator}\") }}}}\"",
+        pieces.join(", ")
+    ))
+}
+
 fn after_directive(source: &str, end: usize) -> usize {
     if source[end..].starts_with("\r\n") {
         end + 2
@@ -471,6 +571,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
     let mut map = crate::source_map::SourceMap::new(source);
     let mut out = String::new();
     let mut stack: Vec<(&str, bool)> = Vec::new();
+    let mut slot_names: Vec<String> = Vec::new();
     let mut pushes: Vec<(String, usize)> = Vec::new();
     let mut sections: Vec<(String, usize)> = Vec::new();
     let mut components: Vec<(String, bool, String, usize, usize)> = Vec::new();
@@ -479,6 +580,35 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
         let input_start = i;
         let output_start = out.len();
         let rest = &source[i..];
+        if let Some(body) = rest
+            .strip_prefix("@verbatim")
+            .filter(|body| !body.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+        {
+            let close = body
+                .find("@endverbatim")
+                .ok_or_else(|| error(name, source, i, "unclosed @verbatim"))?;
+            let literal = &body[..close];
+            let encoded =
+                serde_json::to_string(literal).expect("string serialization is infallible");
+            out.push_str(&format!("{{{{ {encoded}|safe }}}}"));
+            i += "@verbatim".len() + close + "@endverbatim".len();
+            preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
+            continue;
+        }
+        if let Some(body) = rest.strip_prefix("@{{") {
+            let close = body
+                .find("}}")
+                .ok_or_else(|| error(name, source, i, "unclosed escaped interpolation"))?;
+            let literal = &rest[1..3 + close + 2];
+            let encoded =
+                serde_json::to_string(literal).expect("string serialization is infallible");
+            out.push_str(&format!("{{{{ {encoded}|safe }}}}"));
+            i += 3 + close + 2;
+            preserve_lines(source, input_start, i, &mut out, output_start);
+            map.record(input_start, i, &out, output_start);
+            continue;
+        }
         if rest.starts_with("{{--") {
             let end = rest
                 .find("--}}")
@@ -495,10 +625,9 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
             continue;
         }
         // `<x-slotted>` is a component, so the slot tag name must end here.
-        if rest
-            .strip_prefix("<x-slot")
-            .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_whitespace() || c == '>'))
-        {
+        if rest.strip_prefix("<x-slot").is_some_and(|tail| {
+            tail.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == ':')
+        }) {
             let end = rest
                 .find('>')
                 .ok_or_else(|| error(name, source, i, "unclosed slot tag"))?;
@@ -508,17 +637,24 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                 .and_then(|v| v.strip_suffix('>'))
                 .unwrap_or("")
                 .trim();
-            let value = value
-                .strip_prefix("name=")
-                .ok_or_else(|| error(name, source, i, "slot requires a name"))?
-                .trim();
-            if value.len() < 2
-                || !((value.starts_with('\'') && value.ends_with('\''))
-                    || (value.starts_with('"') && value.ends_with('"')))
-            {
-                return Err(error(name, source, i, "slot name must be quoted"));
-            }
-            let slot = &value[1..value.len() - 1];
+            let slot = if let Some(short) = value.strip_prefix(':') {
+                if short.contains(char::is_whitespace) {
+                    return Err(error(name, source, i, "invalid slot shorthand"));
+                }
+                short
+            } else {
+                let value = value
+                    .strip_prefix("name=")
+                    .ok_or_else(|| error(name, source, i, "slot requires a name"))?
+                    .trim();
+                if value.len() < 2
+                    || !((value.starts_with('\'') && value.ends_with('\''))
+                        || (value.starts_with('"') && value.ends_with('"')))
+                {
+                    return Err(error(name, source, i, "slot name must be quoted"));
+                }
+                &value[1..value.len() - 1]
+            };
             if slot.is_empty()
                 || slot == "slot"
                 || slot.starts_with("__sword")
@@ -538,19 +674,30 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                     ));
                 }
             }
+            slot_names.push(slot.to_owned());
             out.push_str(&format!("{{% endset %}}{{% set __sword_slot = (__sword_slot ~ slot)|safe %}}{{% set {slot} %}}"));
             i = after_directive(source, i + end + 1);
             preserve_lines(source, input_start, i, &mut out, output_start);
             map.record(input_start, i, &out, output_start);
             continue;
         }
-        if rest.starts_with("</x-slot>") {
+        if rest.starts_with("</x-slot>") || rest.starts_with("</x-slot:") {
+            let end = rest
+                .find('>')
+                .ok_or_else(|| error(name, source, i, "unclosed slot closing tag"))?;
+            let closing = &rest[..=end];
+            let open = slot_names
+                .pop()
+                .ok_or_else(|| error(name, source, i, "unexpected slot closing tag"))?;
+            if closing != "</x-slot>" && closing != format!("</x-slot:{open}>") {
+                return Err(error(name, source, i, "mismatched slot closing tag"));
+            }
             match components.last_mut() {
                 Some((_, active, _, _, _)) if *active => *active = false,
                 _ => return Err(error(name, source, i, "unexpected slot closing tag")),
             }
             out.push_str("{% endset %}{% set slot %}");
-            i = after_directive(source, i + "</x-slot>".len());
+            i = after_directive(source, i + end + 1);
             preserve_lines(source, input_start, i, &mut out, output_start);
             map.record(input_start, i, &out, output_start);
             continue;
@@ -650,6 +797,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                 .count();
             let dir = &rest[1..1 + len];
             let mut end = i + 1 + len;
+            let has_args = source[end..].trim_start().starts_with('(');
             match dir {
                 "if" | "elseif" | "foreach" | "forelse" => {
                     let (arg, next) = argument(name, source, end)?;
@@ -688,6 +836,64 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                             out.push_str(&format!("{{% for {} in {} %}}{{% set __sword_loop = {{\"index\": loop[\"index0\"], \"iteration\": loop[\"index\"]}} %}}", var.trim(), iter.trim()));
                         }
                     }
+                }
+                "break" | "continue" => {
+                    let in_loop = stack.iter().rev().any(|(kind, empty)| *kind == "foreach" || (*kind == "forelse" && !*empty));
+                    if !in_loop { return Err(error(name, source, i, "loop control outside a loop")); }
+                    if source[end..].trim_start().starts_with('(') {
+                        let (arg, next) = argument(name, source, end)?;
+                        end = next;
+                        expression(name, source, i, arg)?;
+                        out.push_str(&format!("{{% if {arg} %}}{{% {dir} %}}{{% endif %}}"));
+                    } else {
+                        out.push_str(&format!("{{% {dir} %}}"));
+                    }
+                }
+                // Without an argument list these are ordinary text, such as `me@required.dev`.
+                "checked" | "selected" | "disabled" | "readonly" | "required" if has_args => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    expression(name, source, i, arg)?;
+                    out.push_str(&format!("{{% if {arg} %}}{dir}{{% endif %}}"));
+                }
+                "class" | "style" if has_args => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    out.push_str(&css_attribute(name, source, i, dir, arg)?);
+                }
+                "isset" => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    expression(name, source, i, arg)?;
+                    stack.push(("isset", false));
+                    out.push_str(&format!("{{% if {arg} is defined and {arg} != none %}}"));
+                }
+                "endisset" | "endempty" => {
+                    let expected = if dir == "endisset" { "isset" } else { "empty_check" };
+                    if !matches!(stack.pop(), Some((kind, _)) if kind == expected) {
+                        return Err(error(name, source, i, "unexpected closing directive"));
+                    }
+                    out.push_str("{% endif %}");
+                }
+                "empty" if source[end..].trim_start().starts_with('(') => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    expression(name, source, i, arg)?;
+                    stack.push(("empty_check", false));
+                    out.push_str(&format!("{{% if {arg} is not defined or not ({arg}) %}}"));
+                }
+                "unless" => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    expression(name, source, i, arg)?;
+                    stack.push(("unless", false));
+                    out.push_str(&format!("{{% if not ({arg}) %}}"));
+                }
+                "endunless" => {
+                    if !matches!(stack.pop(), Some(("unless", _))) {
+                        return Err(error(name, source, i, "unexpected @endunless"));
+                    }
+                    out.push_str("{% endif %}");
                 }
                 "props" => {
                     let (arg, next) = argument(name, source, end)?;

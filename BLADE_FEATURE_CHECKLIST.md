@@ -1,0 +1,114 @@
+# Sword Blade Feature Checklist
+
+This checklist describes Sword's current Blade-inspired feature set. Sword is an unpublished prototype; compatibility is claimed only for behavior covered by its tests. See [README.md](README.md) for expression rules, component scope, cache behavior, and the Blade reference suite, and [BLADE_COMPATIBILITY_ROADMAP.md](BLADE_COMPATIBILITY_ROADMAP.md) for the proposed implementation plan.
+
+- **Supported**: implemented for the documented subset.
+- **Partial**: a subset is implemented or a practical alternative exists.
+- **Not supported**: no corresponding Sword feature exists today; it may be a future milestone.
+- **Not applicable**: PHP-specific functionality that Sword does not plan to execute; a Rust-native alternative may be possible.
+
+Sword expressions use `name` and `user.email`, not PHP's `$name` and `$user->email`.
+
+## Echoing, escaping, and comments
+
+- [x] **Supported:** `{{ name }}` outputs HTML-escaped data.
+- [ ] **Not supported:** `{!! $html !!}` raw, unescaped interpolation.
+- [x] **Supported:** `{{-- Comment --}}` removes a template comment from the output.
+- [x] **Supported:** `@{{ var }}` leaves an expression for a frontend framework.
+- [x] **Supported:** `@@directive` outputs a literal directive, such as `@@if` → `@if`.
+- [x] **Supported:** `@verbatim` / `@endverbatim`.
+
+## Conditionals and state checks
+
+- [x] **Supported:** `@if`, `@elseif`, `@else`, and `@endif`.
+- [x] **Supported:** `@unless` / `@endunless` use Sword truthiness.
+- [x] **Supported:** `@isset` / `@endisset` check for a defined, non-null value. An evaluated missing base in a nested lookup remains an error.
+- [x] **Supported:** standalone `@empty` / `@endempty` checks missing or false values under Sword truthiness; `@empty` also serves as the `@forelse` branch.
+- [ ] **Not supported:** `@switch`, `@case`, `@break`, `@default`, and `@endswitch`.
+- [ ] **Partial:** `@auth` / `@endauth` and `@guest` / `@endguest` are unavailable; pass an authentication boolean from Rust and use `@if`.
+- [ ] **Partial:** `@can`, `@elsecan`, and `@endcan` are unavailable; authorize in Rust and pass the result to the view.
+- [ ] **Partial:** `@cannot`, `@elsecannot`, and `@endcannot` are unavailable; authorize in Rust and pass the result to the view.
+- [ ] **Partial:** `@canany`, `@elsecanany`, and `@endcanany` are unavailable; authorize in Rust and pass the result to the view.
+- [ ] **Partial:** `@env` / `@endenv` and `@production` / `@endproduction` are unavailable; pass the needed environment value or boolean from Rust.
+- [ ] **Partial:** `@session` / `@endsession` and `@context` / `@endcontext` are unavailable; read the required value in Rust and pass it to the view.
+
+```html
+@if(user is defined and user != none)
+    Hello, {{ user.name }}
+@endif
+```
+
+## Loops and iteration
+
+- [ ] **Not supported:** `@for` / `@endfor`.
+- [x] **Supported:** `@foreach(items as item)` / `@endforeach`.
+- [x] **Supported:** `@forelse(items as item)` / `@empty` / `@endforelse`.
+- [ ] **Not supported:** `@while` / `@endwhile`.
+- [x] **Supported:** `@continue`, including conditional forms.
+- [x] **Supported:** loop `@break`, including conditional forms.
+- [ ] **Partial:** loop metadata supports `loop.index` (zero-based), `loop.iteration` (one-based), `loop.first`, and `loop.last`. `remaining`, `count`, `even`, `odd`, `depth`, and `parent` are outside the supported contract.
+
+Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` refers to the enclosing loop, when present.
+
+```html
+@foreach(orders as order)
+    <p>{{ loop.iteration }}. {{ order.reference }}</p>
+@endforeach
+```
+
+## Layouts, sections, stacks, and subviews
+
+- [x] **Supported:** `@extends('layout')`.
+- [ ] **Partial:** `@section('name')` / `@endsection` are supported; `@stop`, `@show`, `@overwrite`, and `@append` are not.
+- [ ] **Partial:** `@yield('name')` is supported; a default fallback argument is not.
+- [ ] **Not supported:** `@parent`.
+- [ ] **Not supported:** `@hasSection` and `@sectionMissing`.
+- [ ] **Partial:** `@include('view')` supports a quoted literal name and inherits caller scope; an additional data argument is not supported.
+- [ ] **Not supported:** `@includeIf`, `@includeWhen`, `@includeUnless`, `@includeFirst`, and `@each`.
+- [x] **Supported:** `@push('scripts')` / `@endpush`.
+- [ ] **Not supported:** `@prepend` / `@endprepend`.
+- [ ] **Partial:** `@stack('scripts')` renders pushed content; prepending and default arguments are not supported.
+- [ ] **Partial:** `@pushOnce` / `@endPushOnce` are unavailable; wrap `@push` in `@once` for the common behavior.
+- [ ] **Not supported:** `@prependOnce` / `@endPrependOnce`.
+- [x] **Supported:** `@once` / `@endonce` runs each block once per Sword render. Explicit keys such as `@once('key')` are not supported.
+- [ ] **Not supported:** `@fragment` / `@endfragment` and independent fragment rendering.
+
+```html
+@once
+    @push('scripts')
+        <script src="/widget.js"></script>
+    @endpush
+@endonce
+
+@stack('scripts')
+```
+
+## Components, forms, and assets
+
+- [ ] **Partial:** anonymous-style `<x-component-name>` components, default slots, and named slots are supported. Class-based Blade components are not supported. Named slots support both `<x-slot name="header">` and `<x-slot:header>`.
+- [x] **Supported:** `@props([...])` declares accepted props and defaults within Sword's component subset.
+- [ ] **Not supported:** `@aware([...])`.
+- [ ] **Not supported:** `@dynamicComponent`.
+- [x] **Supported:** `@csrf` uses the current Laravel session token through the adapter.
+- [x] **Supported:** `@method('PUT')` generates method spoofing input.
+- [x] **Supported:** `@error('field')` / `@enderror` exposes `message`; named bags such as `@error('email', 'login')` are also supported.
+- [x] **Supported:** `@class([...])` and `@style([...])` take quoted literals, each optionally followed by `=> condition`, and render a complete, escaped `class="..."` or `style="..."` attribute. Styles end with `;` and are space-separated, as in Blade. Component attribute merging is available through `attributes.merge(...)`.
+- [x] **Supported:** `@checked`, `@selected`, `@disabled`, `@readonly`, and `@required` output their attribute when the condition is truthy.
+- [ ] **Partial:** `@vite([...])` is unavailable; supply asset URLs or tags through the application integration.
+- [ ] **Not applicable:** `@use` imports of PHP classes, functions, or constants. A Rust-native integration would use typed Rust APIs or a separately designed compile-time mechanism.
+- [ ] **Partial:** `@inject` is unavailable; resolve services in Rust and pass the needed data to the view.
+- [ ] **Not applicable:** `@php` / `@endphp` and inline `@php(...)`; Sword does not execute PHP. A possible Rust-native alternative is discussed in the roadmap.
+- [ ] **Partial:** `@dd` / `@dump` are unavailable; inspect or log data in Rust.
+
+```html
+<x-panel title="Orders">
+    <x-slot name="header"><h2>Your orders</h2></x-slot>
+    <p>Default slot content</p>
+</x-panel>
+
+@error('email', 'login')
+    <p>{{ message }}</p>
+@enderror
+
+<input @if(is_disabled)disabled@endif>
+```

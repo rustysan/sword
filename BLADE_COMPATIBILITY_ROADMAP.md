@@ -1,0 +1,74 @@
+# Sword Blade Compatibility Roadmap
+
+This is a proposed plan, not a list of features that already work. The current state is tracked in [BLADE_FEATURE_CHECKLIST.md](BLADE_FEATURE_CHECKLIST.md). Sword owns its template language and remains usable without Laravel; Blade is the behavioral reference for the subset that the comparison suite establishes.
+
+## Classify PHP-specific features
+
+- **Not applicable: `@php` / `@endphp` and inline `@php(...)`.** Sword runs on Rust and does not execute PHP. This is not an unfinished PHP feature.
+- **Not applicable: PHP `@use`.** Importing PHP classes, functions, or constants has no meaning in Sword. A Rust-native API for supplying data or helpers could address some of the same needs.
+- **Rust-native equivalents are possible:** data can already be prepared in Rust before rendering. A future typed helper API or an optional compile-time `@rust` facility could provide other integrations. Neither is implemented today, and neither would make PHP syntax executable.
+- **Framework-specific, rather than impossible:** auth, authorization, session, asset, and container features depend on Laravel Rust APIs. Keep them in the optional adapter and verify the installed framework version before promising support.
+
+## Milestone 1: Common template syntax
+
+Deliver the small, high-use features that can be expressed using the existing rendering model:
+
+- [x] Add `@unless` / `@endunless`, `@isset` / `@endisset`, and standalone `@empty` / `@endempty`. Specify how each handles missing values, null, and Sword's truthiness; distinguish standalone `@empty` from the `@forelse` branch.
+- [x] Add `@checked`, `@selected`, `@disabled`, `@readonly`, and `@required`, including whitespace and escaping behavior.
+- [x] Add `@verbatim` / `@endverbatim` and the literal-echo form `@{{ ... }}` without parsing their protected contents as Sword expressions.
+- [x] Add `@class` and `@style` after defining accepted Sword expressions, condition handling, attribute escaping, and ordering.
+- [x] Add `@continue` and `@break`, including conditional forms and nested-loop behavior.
+- [ ] Decide whether `@switch` should share `@break` syntax, then implement `@switch`, `@case`, `@default`, and `@endswitch`. `@break` is currently accepted only inside loops.
+
+Acceptance: test nesting, malformed directives, quoted text, source locations, and escaping through the public render API. Add paired Blade fixtures for the behaviors promised to match Blade, including intentional differences in truthiness or expression syntax.
+
+## Milestone 2: Views, sections, and stacks
+
+- [ ] Add include data and `@includeIf`, `@includeWhen`, `@includeUnless`, `@includeFirst`, and `@each`. Define scope and lookup order; do not open dependencies in skipped branches.
+- [ ] Add section fallbacks, `@parent`, `@hasSection`, and `@sectionMissing`. Establish whether `@stop`, `@show`, `@overwrite`, and `@append` have matching behavior before adding them.
+- [ ] Add `@prepend` / `@endprepend`, stack defaults, `@pushOnce`, `@prependOnce`, and explicit once keys. Establish ordering and key scope against Blade, including nested layouts and repeated components.
+- [ ] Design `@fragment` only after checking the Laravel Rust view engine's fragment hook. If the pinned version cannot expose fragments, implement standalone behavior where practical and document the adapter gap rather than claiming normal `view()` support.
+
+Acceptance: compare byte-for-byte Blade fixtures for evaluation order, empty and missing cases, and nested templates. Preserve lazy resolution, cycle and depth checks, per-render state, and original-source diagnostics.
+
+## Milestone 3: Components and loop metadata
+
+- [x] Add the `<x-slot:name>` shorthand with the same scope and escaping as the existing named-slot form.
+- [ ] Define and implement `@aware` for supported ancestor props, including nested components, missing ancestors, and defaults.
+- [ ] Design a dynamic component syntax and safe lookup rules. Verify cycle and depth handling, caller scope, and diagnostics.
+- [ ] Investigate Rust-native typed or class-like components separately from Blade PHP class components; document the construction and data boundary before exposing an API.
+- [ ] Add useful loop metadata such as `remaining`, `count`, `even`, `odd`, `depth`, and `parent`, with explicit behavior for empty branches and nested loops.
+- [ ] Evaluate `@for` and `@while` after specifying Sword expressions, termination behavior, and loop control. PHP `for` syntax is not automatically Sword syntax.
+
+Acceptance: add paired Blade comparisons where the semantics match; use Sword-specific tests for Rust-native or intentionally different behavior. Test nested components, slots, escaping, and source maps.
+
+## Milestone 4: Optional Laravel Rust helpers
+
+First inspect the bundled documentation and source of the pinned `laravel-rust` release for each API and request-context capability.
+
+- [ ] Add `@auth`, `@guest`, and guard selection only where authentication context is available.
+- [ ] Add `@can`, `@cannot`, and `@canany` and their supported `@else...` forms using the host's authorization facilities. Document ability and argument syntax.
+- [ ] Add `@env`, `@production`, `@session`, and `@context` only where the host exposes suitable typed values. Define missing-value and nested scope behavior.
+- [ ] Investigate `@vite` using the host's actual asset API. Document development and production behavior and any missing hooks.
+- [ ] Evaluate `@inject` as a Rust-native, typed integration. Prefer resolving services in handlers or explicitly registered typed view data; do not introduce a PHP-style string service locator into the framework-neutral engine.
+- [ ] Evaluate `@dump` / `@dd` as development tooling only after defining output, production behavior, and how sensitive request data is excluded. Until then, use Rust debugging or logging.
+
+Acceptance: verify the normal Laravel `view()` path and standalone feature isolation. Add request-isolation and concurrent-render tests for request-derived data; document exact upstream limitations.
+
+## Milestone 5: Rust-native computation and `@rust`
+
+A Rust equivalent is technically possible, but its execution model must be explicit:
+
+1. **Recommended first:** keep calculations and I/O in Rust handlers, then pass serializable results to Sword. Consider a small, typed, explicitly registered helper API if repeated presentation logic justifies it; define accepted arguments, errors, escaping, concurrency, and how it stays independent of MiniJinja types.
+2. **Optional future design:** investigate a separate opt-in, compile-time Rust template workflow, such as a procedural macro or build-time code generation. It could compile trusted `@rust` blocks into the application binary and report compiler errors against the template. This requires a concrete design for Rust scope, borrowing, types, incremental builds, diagnostics, and interoperability with existing runtime-loaded `.sword.html` views.
+3. **No assumption of runtime execution:** an installed application cannot simply execute arbitrary Rust text from an edited template. Supporting runtime Rust would require a compiler or another execution environment and a separate design; it is not part of the current Sword contract.
+
+`@rust` is a proposed Rust-native feature, not Blade-compatible PHP and not currently implemented. Do not mark it supported until its execution model and tests exist.
+
+## Completion requirements for each milestone
+
+- Keep Sword's standalone API and the optional Laravel boundary intact; keep MiniJinja private.
+- Preserve escaping, source-mapped errors, cache invalidation, render-local state, lazy lookups, and visited dependency cycle/depth checks.
+- Generate Blade reference output with the pinned Laravel PHP fixture runner and check in the results; normal Rust tests must not depend on PHP.
+- Update the checklist, README, examples, and showcase for delivered features. Claim parity only for behaviors covered by comparison tests.
+- Run `cargo check`, `cargo clippy -- -D warnings`, and `cargo test` with default and `laravel` features; verify the default release build and the showcase HTTP test when applicable.

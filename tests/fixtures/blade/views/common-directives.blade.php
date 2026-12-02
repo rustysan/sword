@@ -1,0 +1,1 @@
+@unless($active)<input @checked($flag) @selected($flag) @disabled($flag) @readonly($flag) @required($flag)>@endunless @isset($value)<b>set</b>@endisset @empty($empty)<b>empty</b>@endempty @{{ client.name }}|@verbatim<div>{{ nope }}</div>@endverbatim @foreach($items as $item)@continue($item == 2)@break($item == 4){{ $item }}@endforeach
