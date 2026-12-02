@@ -44,6 +44,10 @@ pub(crate) fn render_with_loader(
     env.set_auto_escape_callback(|_| AutoEscape::Html);
     env.set_undefined_behavior(UndefinedBehavior::Strict);
     env.set_keep_trailing_newline(true);
+    env.add_global(
+        "errors",
+        Value::from_iter(std::iter::empty::<(String, Value)>()),
+    );
     env.set_loader(move |name| {
         loader(name)?
             .map(|source| {

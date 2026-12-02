@@ -52,6 +52,82 @@ fn argument<'a>(name: &str, source: &'a str, pos: usize) -> Result<(&'a str, usi
     Err(error(name, source, pos, "unclosed directive argument"))
 }
 
+// Sword deliberately excludes calls, filters and backend control tags. The remaining
+// expression tokens are portable data lookup, literals, arithmetic and comparisons.
+fn expression(name: &str, source: &str, pos: usize, value: &str) -> Result<(), Error> {
+    let pos = source
+        .get(pos..)
+        .and_then(|tail| tail.find(value))
+        .map_or(pos, |offset| pos + offset);
+    let mut chars = value.char_indices().peekable();
+    let mut previous_value = false;
+    let mut found = false;
+    while let Some((offset, c)) = chars.next() {
+        if c.is_whitespace() {
+            continue;
+        }
+        found = true;
+        if c == '\'' || c == '"' {
+            let mut escaped = false;
+            let mut closed = false;
+            for (_, next) in chars.by_ref() {
+                if escaped {
+                    escaped = false;
+                } else if next == '\\' {
+                    escaped = true;
+                } else if next == c {
+                    closed = true;
+                    break;
+                }
+            }
+            if !closed {
+                return Err(error(name, source, pos + offset, "unclosed string"));
+            }
+            previous_value = true;
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            let mut end = offset + c.len_utf8();
+            while let Some(&(i, next)) = chars.peek() {
+                if next.is_ascii_alphanumeric() || next == '_' {
+                    chars.next();
+                    end = i + next.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let word = &value[offset..end];
+            previous_value = !matches!(word, "and" | "or" | "not" | "in" | "is");
+        } else {
+            match c {
+                '(' if previous_value => {
+                    return Err(error(
+                        name,
+                        source,
+                        pos + offset,
+                        "function calls are not supported",
+                    ));
+                }
+                '(' | '[' | ',' | '+' | '-' | '*' | '/' | '%' | '=' | '!' | '<' | '>' => {
+                    previous_value = false
+                }
+                ')' | ']' => previous_value = true,
+                '.' => previous_value = false,
+                _ => {
+                    return Err(error(
+                        name,
+                        source,
+                        pos + offset,
+                        "unsupported expression token",
+                    ));
+                }
+            }
+        }
+    }
+    if !found {
+        return Err(error(name, source, pos, "empty expression"));
+    }
+    Ok(())
+}
+
 pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
     let mut out = String::new();
     let mut stack: Vec<(&str, bool)> = Vec::new();
@@ -96,9 +172,18 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
             if end >= bytes.len() {
                 return Err(error(name, source, i, "unclosed interpolation"));
             }
+            expression(name, source, i + 2, &rest[2..end])?;
             out.push_str(&rest[..end + 2]);
             i += end + 2;
             continue;
+        }
+        if rest.starts_with("{%") || rest.starts_with("{#") {
+            return Err(error(
+                name,
+                source,
+                i,
+                "backend template tags are not Sword syntax",
+            ));
         }
         if rest.starts_with("@@") {
             out.push('@');
@@ -118,10 +203,12 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
                     end = next;
                     match dir {
                         "if" => {
+                            expression(name, source, i, arg)?;
                             stack.push(("if", false));
                             out.push_str(&format!("{{% if {arg} %}}"));
                         }
                         "elseif" => {
+                            expression(name, source, i, arg)?;
                             if !matches!(stack.last(), Some(("if", false))) {
                                 return Err(error(name, source, i, "unexpected @elseif"));
                             }
@@ -131,7 +218,8 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
                             let (iter, var) = arg.rsplit_once(" as ").ok_or_else(|| {
                                 error(name, source, i, "expected 'collection as item'")
                             })?;
-                            if var.trim().is_empty() {
+                            expression(name, source, i, iter)?;
+                            if var.trim().is_empty() || !var.trim().chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || var.trim().chars().next().is_some_and(|c| c.is_ascii_digit()) {
                                 return Err(error(name, source, i, "missing loop variable"));
                             }
                             stack.push((
@@ -146,12 +234,31 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
                         }
                     }
                 }
+                "error" => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    let field = arg.trim();
+                    if field.len() < 2 || !((field.starts_with('\'') && field.ends_with('\'')) || (field.starts_with('"') && field.ends_with('"'))) {
+                        return Err(error(name, source, i, "expected a quoted validation field"));
+                    }
+                    let field = &field[1..field.len() - 1];
+                    if field.is_empty() || !field.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+                        return Err(error(name, source, i, "invalid validation field"));
+                    }
+                    stack.push(("error", false));
+                    out.push_str(&format!("{{% if errors[\"{field}\"] is defined and errors[\"{field}\"] %}}{{% with message = errors[\"{field}\"][0] %}}"));
+                }
+                "enderror" => {
+                    if !matches!(stack.pop(), Some(("error", _))) { return Err(error(name, source, i, "unexpected @enderror")); }
+                    out.push_str("{% endwith %}{% endif %}");
+                }
                 "csrf" => out.push_str(
                     "<input type=\"hidden\" name=\"_token\" value=\"{{ __sword_csrf }}\" autocomplete=\"off\">",
                 ),
                 "method" => {
                     let (arg, next) = argument(name, source, end)?;
                     end = next;
+                    expression(name, source, i, arg)?;
                     out.push_str(&format!(
                         "<input type=\"hidden\" name=\"_method\" value=\"{{{{ {arg} }}}}\">"
                     ));

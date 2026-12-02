@@ -69,3 +69,27 @@ async fn csrf_uses_current_request_session() {
         )
     );
 }
+
+#[tokio::test]
+async fn validation_errors_use_laravel_view_data() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create();
+    let html = app
+        .scope(async || {
+            let errors = laravel::validation::InvalidInput::new()
+                .with("email", "<invalid>")
+                .with("email", "second");
+            view("validation", ())
+                .with_errors(errors)
+                .render()
+                .unwrap()
+                .into_string()
+        })
+        .await;
+    assert_eq!(html.trim(), "<p>&lt;invalid&gt;</p>");
+}

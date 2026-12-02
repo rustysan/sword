@@ -96,3 +96,47 @@ fn form_fields_escape_values() {
         "<input type=\"hidden\" name=\"_token\" value=\"a&quot;&lt;\" autocomplete=\"off\"><input type=\"hidden\" name=\"_method\" value=\"PUT&quot;&lt;\">"
     );
 }
+
+#[test]
+fn backend_calls_and_control_tags_are_rejected() {
+    let sword = Sword::default();
+    for source in [
+        "{{ name|safe }}",
+        "{{ helper(name) }}",
+        "{% autoescape false %}{{ name }}{% endautoescape %}",
+        "@if(helper())yes@endif",
+    ] {
+        assert!(
+            sword
+                .render_source("unsafe", source, &json!({"name": "<x>"}))
+                .is_err(),
+            "{source}"
+        );
+    }
+    assert_eq!(
+        sword
+            .render_source(
+                "expr",
+                "@if(user.age >= 18 and not user.blocked){{ user.name }}@endif",
+                &json!({"user":{"age":18,"blocked":false,"name":"Ada"}})
+            )
+            .unwrap(),
+        "Ada"
+    );
+}
+
+#[test]
+fn validation_message_is_scoped_and_escaped() {
+    let sword = Sword::default();
+    let template = "@error('email')<p>{{ message }}</p>@enderror";
+    assert_eq!(
+        sword.render_source("form", template, &json!({})).unwrap(),
+        ""
+    );
+    assert_eq!(
+        sword
+            .render_source("form", template, &json!({"errors":{"email":["<invalid>"]}}))
+            .unwrap(),
+        "<p>&lt;invalid&gt;</p>"
+    );
+}
