@@ -586,178 +586,126 @@ struct Switch {
     default_seen: bool,
 }
 
+/// One `@name` found in the source, with the lookahead the dispatcher computed.
+#[derive(Clone, Copy)]
+struct Directive<'d> {
+    name: &'d str,
+    start: usize,
+    /// Offset just after the directive name.
+    end: usize,
+    has_args: bool,
+    glued: bool,
+}
+
+/// Translation state for one template. `step` consumes one construct and moves `i`.
+struct Translator<'a> {
+    name: &'a str,
+    source: &'a str,
+    out: String,
+    map: crate::source_map::SourceMap,
+    i: usize,
+    stack: Vec<(&'static str, bool)>,
+    slot_names: Vec<String>,
+    switches: Vec<Switch>,
+    pushes: Vec<(String, usize)>,
+    sections: Vec<(String, usize)>,
+    components: Vec<(String, bool, String, usize, usize)>,
+}
+
 pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::Translation, Error> {
-    let mut map = crate::source_map::SourceMap::new(source);
-    let mut out = String::new();
-    let mut stack: Vec<(&str, bool)> = Vec::new();
-    let mut slot_names: Vec<String> = Vec::new();
-    let mut switches: Vec<Switch> = Vec::new();
-    let mut pushes: Vec<(String, usize)> = Vec::new();
-    let mut sections: Vec<(String, usize)> = Vec::new();
-    let mut components: Vec<(String, bool, String, usize, usize)> = Vec::new();
-    let mut i = 0;
-    while i < source.len() {
-        let input_start = i;
-        let output_start = out.len();
+    Translator {
+        name,
+        source,
+        out: String::new(),
+        map: crate::source_map::SourceMap::new(source),
+        i: 0,
+        stack: Vec::new(),
+        slot_names: Vec::new(),
+        switches: Vec::new(),
+        pushes: Vec::new(),
+        sections: Vec::new(),
+        components: Vec::new(),
+    }
+    .run()
+}
+
+impl<'a> Translator<'a> {
+    fn run(mut self) -> Result<crate::source_map::Translation, Error> {
+        while self.i < self.source.len() {
+            let input_start = self.i;
+            let output_start = self.out.len();
+            self.step()?;
+            preserve_lines(
+                self.source,
+                input_start,
+                self.i,
+                &mut self.out,
+                output_start,
+            );
+            self.map
+                .record(input_start, self.i, &self.out, output_start);
+        }
+        if !self.components.is_empty() {
+            return Err(error(
+                self.name,
+                self.source,
+                self.source.len(),
+                "unclosed component tag",
+            ));
+        }
+        if !self.stack.is_empty() {
+            return Err(error(
+                self.name,
+                self.source,
+                self.source.len(),
+                "unclosed directive",
+            ));
+        }
+        self.map.rewrite_loop_fields(&mut self.out);
+        Ok(crate::source_map::Translation {
+            text: self.out,
+            map: self.map,
+        })
+    }
+
+    /// Translate the construct at `self.i`, in the same priority order as before.
+    fn step(&mut self) -> Result<(), Error> {
+        let (name, source) = (self.name, self.source);
+        let i = self.i;
         let rest = &source[i..];
         if let Some(body) = rest
             .strip_prefix("@verbatim")
             .filter(|body| !body.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
         {
-            let close = body
-                .find("@endverbatim")
-                .ok_or_else(|| error(name, source, i, "unclosed @verbatim"))?;
-            let literal = &body[..close];
-            let encoded =
-                serde_json::to_string(literal).expect("string serialization is infallible");
-            out.push_str(&format!("{{{{ {encoded}|safe }}}}"));
-            i += "@verbatim".len() + close + "@endverbatim".len();
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+            return self.verbatim(body);
         }
         if let Some(body) = rest.strip_prefix("@{{") {
-            let close = body
-                .find("}}")
-                .ok_or_else(|| error(name, source, i, "unclosed escaped interpolation"))?;
-            let literal = &rest[1..3 + close + 2];
-            let encoded =
-                serde_json::to_string(literal).expect("string serialization is infallible");
-            out.push_str(&format!("{{{{ {encoded}|safe }}}}"));
-            i += 3 + close + 2;
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+            return self.escaped_interpolation(rest, body);
         }
         if rest.starts_with("{{--") {
-            let end = rest
-                .find("--}}")
-                .ok_or_else(|| error(name, source, i, "unclosed comment"))?
-                + 4;
-            for c in rest[..end].chars() {
-                if c == '\n' {
-                    out.push('\n');
-                }
-            }
-            i += end;
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+            return self.comment(rest);
         }
         // `<x-slotted>` is a component, so the slot tag name must end here.
         if rest.strip_prefix("<x-slot").is_some_and(|tail| {
             tail.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == ':')
         }) {
-            let end = rest
-                .find('>')
-                .ok_or_else(|| error(name, source, i, "unclosed slot tag"))?;
-            let tag = rest[..=end].trim();
-            let value = tag
-                .strip_prefix("<x-slot")
-                .and_then(|v| v.strip_suffix('>'))
-                .unwrap_or("")
-                .trim();
-            let slot = if let Some(short) = value.strip_prefix(':') {
-                if short.contains(char::is_whitespace) {
-                    return Err(error(name, source, i, "invalid slot shorthand"));
-                }
-                short
-            } else {
-                let value = value
-                    .strip_prefix("name=")
-                    .ok_or_else(|| error(name, source, i, "slot requires a name"))?
-                    .trim();
-                if value.len() < 2
-                    || !((value.starts_with('\'') && value.ends_with('\''))
-                        || (value.starts_with('"') && value.ends_with('"')))
-                {
-                    return Err(error(name, source, i, "slot name must be quoted"));
-                }
-                &value[1..value.len() - 1]
-            };
-            if slot.is_empty()
-                || slot == "slot"
-                || slot.starts_with("__sword")
-                || !slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                || slot.as_bytes()[0].is_ascii_digit()
-            {
-                return Err(error(name, source, i, "invalid slot name"));
-            }
-            match components.last_mut() {
-                Some((_, active, _, _, _)) if !*active => *active = true,
-                _ => {
-                    return Err(error(
-                        name,
-                        source,
-                        i,
-                        "slot outside a component or nested directly in a slot",
-                    ));
-                }
-            }
-            slot_names.push(slot.to_owned());
-            out.push_str(&format!("{{% endset %}}{{% set __sword_slot = (__sword_slot ~ slot)|safe %}}{{% set {slot} %}}"));
-            i = after_directive(source, i + end + 1);
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+            return self.slot_open(rest);
         }
         if rest.starts_with("</x-slot>") || rest.starts_with("</x-slot:") {
-            let end = rest
-                .find('>')
-                .ok_or_else(|| error(name, source, i, "unclosed slot closing tag"))?;
-            let closing = &rest[..=end];
-            let open = slot_names
-                .pop()
-                .ok_or_else(|| error(name, source, i, "unexpected slot closing tag"))?;
-            if closing != "</x-slot>" && closing != format!("</x-slot:{open}>") {
-                return Err(error(name, source, i, "mismatched slot closing tag"));
-            }
-            match components.last_mut() {
-                Some((_, active, _, _, _)) if *active => *active = false,
-                _ => return Err(error(name, source, i, "unexpected slot closing tag")),
-            }
-            out.push_str("{% endset %}{% set slot %}");
-            i = after_directive(source, i + end + 1);
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+            return self.slot_close(rest);
         }
         if let Some(closing) = rest
             .strip_prefix("</x-")
             .filter(|tail| tail.starts_with(|c: char| c.is_ascii_alphabetic()))
         {
-            let end = closing
-                .find('>')
-                .ok_or_else(|| error(name, source, i, "unclosed component closing tag"))?;
-            let tag = &closing[..end];
-            match components.pop() {
-                Some((component, false, close, start, content_start))
-                    if component == format!("components.{tag}") =>
-                {
-                    map.context(content_start..i, start);
-                    out.push_str(&close);
-                }
-                _ => return Err(error(name, source, i, "mismatched component closing tag")),
-            }
-            i = after_directive(source, i + end + 5);
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+            return self.component_close(closing);
         }
         // Component names start with a letter, so text such as `a<x-1` stays literal.
         if rest
             .strip_prefix("<x-")
             .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_alphabetic()))
         {
-            let (compiled, component, end, close) = component_tag(name, source, i)?;
-            if let Some(close) = close {
-                components.push((component, false, close, i, end));
-            }
-            out.push_str(&compiled);
-            i = after_directive(source, end);
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+            return self.component_open();
         }
         if rest.starts_with("{!!") {
             return Err(error(
@@ -767,59 +715,8 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                 "raw output `{!! !!}` is not supported",
             ));
         }
-        if let Some(inner) = rest.strip_prefix("{{") {
-            // `{{--` comments were handled above; MiniJinja would read `{{-` and `-}}` as
-            // whitespace control, which Sword does not have.
-            if inner.starts_with(['-', '+']) {
-                return Err(error(
-                    name,
-                    source,
-                    i,
-                    "whitespace control markers are not supported",
-                ));
-            }
-            let bytes = rest.as_bytes();
-            let mut end = 2;
-            let mut quote = None;
-            let mut escaped = false;
-            while end < bytes.len() {
-                let c = bytes[end];
-                if let Some(q) = quote {
-                    if escaped {
-                        escaped = false;
-                    } else if c == b'\\' {
-                        escaped = true;
-                    } else if c == q {
-                        quote = None;
-                    }
-                } else if c == b'\'' || c == b'"' {
-                    quote = Some(c);
-                } else if c == b'}' && bytes.get(end + 1) == Some(&b'}') {
-                    break;
-                }
-                end += 1;
-            }
-            if end >= bytes.len() {
-                return Err(error(name, source, i, "unclosed interpolation"));
-            }
-            if rest[..end].ends_with(['-', '+']) {
-                return Err(error(
-                    name,
-                    source,
-                    i + end - 1,
-                    "whitespace control markers are not supported",
-                ));
-            }
-            if let Some(translated) = attribute_expression(name, source, i + 2, &rest[2..end])? {
-                out.push_str(&translated);
-            } else {
-                expression(name, source, i + 2, &rest[2..end])?;
-                out.push_str(&rest[..end + 2]);
-            }
-            i += end + 2;
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+        if rest.starts_with("{{") {
+            return self.interpolation(rest);
         }
         if rest.starts_with("{%") || rest.starts_with("{#") {
             return Err(error(
@@ -830,225 +727,613 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
             ));
         }
         if rest.starts_with("@@") {
-            out.push('@');
-            i += 2;
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+            self.out.push('@');
+            self.i += 2;
+            return Ok(());
         }
-        if let Some(stripped) = rest.strip_prefix('@') {
-            let len = stripped
-                .bytes()
-                .take_while(|b| b.is_ascii_alphabetic())
-                .count();
-            let dir = &rest[1..1 + len];
-            let mut end = i + 1 + len;
-            let has_args = source[end..].trim_start().starts_with('(');
-            // `me@default.org` is an address, not a directive: a name glued to a preceding
-            // word and continued by an identifier character or dot stays text.
-            let glued = source[..i]
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_alphanumeric() || c == '_')
-                && source[end..]
-                    .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'));
-            match dir {
-                "if" | "elseif" | "foreach" | "forelse" => {
-                    let (arg, next) = argument(name, source, end)?;
-                    end = next;
-                    match dir {
-                        "if" => {
-                            expression(name, source, i, arg)?;
-                            stack.push(("if", false));
-                            out.push_str(&format!("{{% if {arg} %}}"));
-                        }
-                        "elseif" => {
-                            expression(name, source, i, arg)?;
-                            if !matches!(stack.last(), Some(("if", false))) {
-                                return Err(error(name, source, i, "unexpected @elseif"));
-                            }
-                            out.push_str(&format!("{{% elif {arg} %}}"));
-                        }
-                        _ => {
-                            let (iter, var) = arg.rsplit_once(" as ").ok_or_else(|| {
-                                error(name, source, i, "expected 'collection as item'")
-                            })?;
-                            expression(name, source, i, iter)?;
-                            if var.trim().is_empty() || var.trim().starts_with("__sword_") || !var.trim().chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || var.trim().chars().next().is_some_and(|c| c.is_ascii_digit()) {
-                                return Err(error(name, source, i, "missing loop variable"));
-                            }
-                            stack.push((
-                                if dir == "forelse" {
-                                    "forelse"
-                                } else {
-                                    "foreach"
-                                },
-                                false,
-                            ));
-                            // Sword's own loop metadata lets `loop.index` outside a loop keep
-                            // meaning caller data. Bracket lookups avoid the field rewrite.
-                            out.push_str(&format!("{{% for {} in {} %}}{{% set __sword_loop = {{\"index\": loop[\"index0\"], \"iteration\": loop[\"index\"]}} %}}", var.trim(), iter.trim()));
-                        }
-                    }
+        if rest.starts_with('@') {
+            return self.directive(rest);
+        }
+        let ch = rest.chars().next().expect("nonempty");
+        self.out.push(ch);
+        self.i += ch.len_utf8();
+        Ok(())
+    }
+
+    fn verbatim(&mut self, body: &str) -> Result<(), Error> {
+        let (name, source) = (self.name, self.source);
+        let i = self.i;
+        let close = body
+            .find("@endverbatim")
+            .ok_or_else(|| error(name, source, i, "unclosed @verbatim"))?;
+        let literal = &body[..close];
+        let encoded = serde_json::to_string(literal).expect("string serialization is infallible");
+        self.out.push_str(&format!("{{{{ {encoded}|safe }}}}"));
+        self.i = i + "@verbatim".len() + close + "@endverbatim".len();
+        Ok(())
+    }
+
+    fn escaped_interpolation(&mut self, rest: &str, body: &str) -> Result<(), Error> {
+        let (name, source) = (self.name, self.source);
+        let i = self.i;
+        let close = body
+            .find("}}")
+            .ok_or_else(|| error(name, source, i, "unclosed escaped interpolation"))?;
+        let literal = &rest[1..3 + close + 2];
+        let encoded = serde_json::to_string(literal).expect("string serialization is infallible");
+        self.out.push_str(&format!("{{{{ {encoded}|safe }}}}"));
+        self.i = i + 3 + close + 2;
+        Ok(())
+    }
+
+    fn comment(&mut self, rest: &str) -> Result<(), Error> {
+        let (name, source) = (self.name, self.source);
+        let i = self.i;
+        let end = rest
+            .find("--}}")
+            .ok_or_else(|| error(name, source, i, "unclosed comment"))?
+            + 4;
+        for c in rest[..end].chars() {
+            if c == '\n' {
+                self.out.push('\n');
+            }
+        }
+        self.i = i + end;
+        Ok(())
+    }
+
+    fn slot_open(&mut self, rest: &str) -> Result<(), Error> {
+        let (name, source) = (self.name, self.source);
+        let i = self.i;
+        let end = rest
+            .find('>')
+            .ok_or_else(|| error(name, source, i, "unclosed slot tag"))?;
+        let tag = rest[..=end].trim();
+        let value = tag
+            .strip_prefix("<x-slot")
+            .and_then(|v| v.strip_suffix('>'))
+            .unwrap_or("")
+            .trim();
+        let slot = if let Some(short) = value.strip_prefix(':') {
+            if short.contains(char::is_whitespace) {
+                return Err(error(name, source, i, "invalid slot shorthand"));
+            }
+            short
+        } else {
+            let value = value
+                .strip_prefix("name=")
+                .ok_or_else(|| error(name, source, i, "slot requires a name"))?
+                .trim();
+            if value.len() < 2
+                || !((value.starts_with('\'') && value.ends_with('\''))
+                    || (value.starts_with('"') && value.ends_with('"')))
+            {
+                return Err(error(name, source, i, "slot name must be quoted"));
+            }
+            &value[1..value.len() - 1]
+        };
+        if slot.is_empty()
+            || slot == "slot"
+            || slot.starts_with("__sword")
+            || !slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || slot.as_bytes()[0].is_ascii_digit()
+        {
+            return Err(error(name, source, i, "invalid slot name"));
+        }
+        match self.components.last_mut() {
+            Some((_, active, _, _, _)) if !*active => *active = true,
+            _ => {
+                return Err(error(
+                    name,
+                    source,
+                    i,
+                    "slot outside a component or nested directly in a slot",
+                ));
+            }
+        }
+        self.slot_names.push(slot.to_owned());
+        self.out.push_str(&format!(
+            "{{% endset %}}{{% set __sword_slot = (__sword_slot ~ slot)|safe %}}{{% set {slot} %}}"
+        ));
+        self.i = after_directive(source, i + end + 1);
+        Ok(())
+    }
+
+    fn slot_close(&mut self, rest: &str) -> Result<(), Error> {
+        let (name, source) = (self.name, self.source);
+        let i = self.i;
+        let end = rest
+            .find('>')
+            .ok_or_else(|| error(name, source, i, "unclosed slot closing tag"))?;
+        let closing = &rest[..=end];
+        let open = self
+            .slot_names
+            .pop()
+            .ok_or_else(|| error(name, source, i, "unexpected slot closing tag"))?;
+        if closing != "</x-slot>" && closing != format!("</x-slot:{open}>") {
+            return Err(error(name, source, i, "mismatched slot closing tag"));
+        }
+        match self.components.last_mut() {
+            Some((_, active, _, _, _)) if *active => *active = false,
+            _ => return Err(error(name, source, i, "unexpected slot closing tag")),
+        }
+        self.out.push_str("{% endset %}{% set slot %}");
+        self.i = after_directive(source, i + end + 1);
+        Ok(())
+    }
+
+    fn component_close(&mut self, closing: &str) -> Result<(), Error> {
+        let (name, source) = (self.name, self.source);
+        let i = self.i;
+        let end = closing
+            .find('>')
+            .ok_or_else(|| error(name, source, i, "unclosed component closing tag"))?;
+        let tag = &closing[..end];
+        match self.components.pop() {
+            Some((component, false, close, start, content_start))
+                if component == format!("components.{tag}") =>
+            {
+                self.map.context(content_start..i, start);
+                self.out.push_str(&close);
+            }
+            _ => return Err(error(name, source, i, "mismatched component closing tag")),
+        }
+        self.i = after_directive(source, i + end + 5);
+        Ok(())
+    }
+
+    fn component_open(&mut self) -> Result<(), Error> {
+        let (name, source) = (self.name, self.source);
+        let i = self.i;
+        let (compiled, component, end, close) = component_tag(name, source, i)?;
+        if let Some(close) = close {
+            self.components.push((component, false, close, i, end));
+        }
+        self.out.push_str(&compiled);
+        self.i = after_directive(source, end);
+        Ok(())
+    }
+
+    fn interpolation(&mut self, rest: &str) -> Result<(), Error> {
+        let (name, source) = (self.name, self.source);
+        let i = self.i;
+        let inner = &rest[2..];
+        // `{{--` comments were handled earlier; MiniJinja would read `{{-` and `-}}` as
+        // whitespace control, which Sword does not have.
+        if inner.starts_with(['-', '+']) {
+            return Err(error(
+                name,
+                source,
+                i,
+                "whitespace control markers are not supported",
+            ));
+        }
+        let bytes = rest.as_bytes();
+        let mut end = 2;
+        let mut quote = None;
+        let mut escaped = false;
+        while end < bytes.len() {
+            let c = bytes[end];
+            if let Some(q) = quote {
+                if escaped {
+                    escaped = false;
+                } else if c == b'\\' {
+                    escaped = true;
+                } else if c == q {
+                    quote = None;
                 }
-                "break" | "continue" => {
-                    let is_loop = |(kind, empty): &&(&str, bool)| {
-                        *kind == "foreach" || (*kind == "forelse" && !*empty)
-                    };
-                    // `@break` ends the nearest loop or `@switch`; `@continue` always
-                    // continues the nearest loop, even from inside a `@switch`.
-                    let nearest = stack
-                        .iter()
-                        .rev()
-                        .find(|entry| is_loop(entry) || entry.0 == "switch")
-                        .map(|entry| entry.0);
-                    let condition = if has_args {
-                        let (arg, next) = argument(name, source, end)?;
-                        end = next;
+            } else if c == b'\'' || c == b'"' {
+                quote = Some(c);
+            } else if c == b'}' && bytes.get(end + 1) == Some(&b'}') {
+                break;
+            }
+            end += 1;
+        }
+        if end >= bytes.len() {
+            return Err(error(name, source, i, "unclosed interpolation"));
+        }
+        if rest[..end].ends_with(['-', '+']) {
+            return Err(error(
+                name,
+                source,
+                i + end - 1,
+                "whitespace control markers are not supported",
+            ));
+        }
+        if let Some(translated) = attribute_expression(name, source, i + 2, &rest[2..end])? {
+            self.out.push_str(&translated);
+        } else {
+            expression(name, source, i + 2, &rest[2..end])?;
+            self.out.push_str(&rest[..end + 2]);
+        }
+        self.i = i + end + 2;
+        Ok(())
+    }
+
+    fn directive(&mut self, rest: &str) -> Result<(), Error> {
+        let source = self.source;
+        let i = self.i;
+        let len = rest[1..]
+            .bytes()
+            .take_while(|b| b.is_ascii_alphabetic())
+            .count();
+        let dir = &rest[1..1 + len];
+        let end = i + 1 + len;
+        let has_args = source[end..].trim_start().starts_with('(');
+        // `me@default.org` is an address, not a directive: a name glued to a preceding
+        // word and continued by an identifier character or dot stays text.
+        let glued = source[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            && source[end..]
+                .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        let d = Directive {
+            name: dir,
+            start: i,
+            end,
+            has_args,
+            glued,
+        };
+        let end = match dir {
+            "if" | "elseif" | "foreach" | "forelse" | "else" | "endif" | "endforeach"
+            | "endforelse" => self.branching(d)?,
+            "empty" if !has_args => self.branching(d)?,
+            "break" | "continue" => self.loop_control(d)?,
+            "switch" if has_args => self.switch(d)?,
+            "case" | "default" if (dir == "case" && has_args) || (dir == "default" && !glued) => {
+                self.switch(d)?
+            }
+            "endswitch" if !glued => self.switch(d)?,
+            // Without an argument list these are ordinary text, such as `me@required.dev`.
+            "checked" | "selected" | "disabled" | "readonly" | "required" | "class" | "style"
+                if has_args =>
+            {
+                self.attribute(d)?
+            }
+            "isset" | "endisset" | "endempty" | "unless" | "endunless" => self.conditions(d)?,
+            "empty" => self.conditions(d)?,
+            "props" | "error" | "enderror" | "csrf" | "method" => self.forms(d)?,
+            "push" | "stack" | "include" | "extends" | "section" | "yield" | "endpush" | "once"
+            | "endonce" | "endsection" => self.layout(d)?,
+            _ => {
+                self.out.push('@');
+                self.i += 1;
+                return Ok(());
+            }
+        };
+        self.i = after_directive(source, end);
+        Ok(())
+    }
+
+    fn branching(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        match dir {
+            "if" | "elseif" | "foreach" | "forelse" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                match dir {
+                    "if" => {
                         expression(name, source, i, arg)?;
-                        Some(arg)
-                    } else {
-                        None
-                    };
-                    if dir == "break" && nearest == Some("switch") {
-                        if !matches!(stack.last(), Some(("switch", _))) {
-                            return Err(error(
-                                name,
-                                source,
-                                i,
-                                "@break in a @switch must be directly inside a @case or @default",
-                            ));
+                        self.stack.push(("if", false));
+                        self.out.push_str(&format!("{{% if {arg} %}}"));
+                    }
+                    "elseif" => {
+                        expression(name, source, i, arg)?;
+                        if !matches!(self.stack.last(), Some(("if", false))) {
+                            return Err(error(name, source, i, "unexpected @elseif"));
                         }
-                        let state = switches.last_mut().expect("switch state matches stack");
-                        if !state.started {
-                            return Err(error(name, source, i, "@break before the first @case"));
+                        self.out.push_str(&format!("{{% elif {arg} %}}"));
+                    }
+                    _ => {
+                        let (iter, var) = arg.rsplit_once(" as ").ok_or_else(|| {
+                            error(name, source, i, "expected 'collection as item'")
+                        })?;
+                        expression(name, source, i, iter)?;
+                        if var.trim().is_empty()
+                            || var.trim().starts_with("__sword_")
+                            || !var
+                                .trim()
+                                .chars()
+                                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                            || var
+                                .trim()
+                                .chars()
+                                .next()
+                                .is_some_and(|c| c.is_ascii_digit())
+                        {
+                            return Err(error(name, source, i, "missing loop variable"));
                         }
-                        state.open += 1;
-                        let id = state.id;
-                        if let Some(condition) = condition {
-                            out.push_str(&format!("{{% if {condition} %}}{{% set __sword_sd_{id} = true %}}{{% endif %}}{{% if not __sword_sd_{id} %}}"));
-                        } else {
-                            out.push_str(&format!("{{% set __sword_sd_{id} = true %}}{{% if not __sword_sd_{id} %}}"));
-                        }
-                    } else {
-                        if !stack.iter().any(|entry| is_loop(&entry)) {
-                            return Err(error(name, source, i, "loop control outside a loop"));
-                        }
-                        match condition {
-                            Some(condition) => out.push_str(&format!("{{% if {condition} %}}{{% {dir} %}}{{% endif %}}")),
-                            None => out.push_str(&format!("{{% {dir} %}}")),
-                        }
+                        self.stack.push((
+                            if dir == "forelse" {
+                                "forelse"
+                            } else {
+                                "foreach"
+                            },
+                            false,
+                        ));
+                        // Sword's own loop metadata lets `loop.index` outside a loop keep
+                        // meaning caller data. Bracket lookups avoid the field rewrite.
+                        self.out.push_str(&format!("{{% for {} in {} %}}{{% set __sword_loop = {{\"index\": loop[\"index0\"], \"iteration\": loop[\"index\"]}} %}}", var.trim(), iter.trim()));
                     }
                 }
-                "switch" if has_args => {
+            }
+            "else" | "empty" => {
+                let expected = if dir == "else" { "if" } else { "forelse" };
+                match self.stack.last_mut() {
+                    Some((kind, seen)) if *kind == expected && !*seen => *seen = true,
+                    _ => return Err(error(name, source, i, "unexpected branch")),
+                };
+                self.out.push_str("{% else %}");
+            }
+            "endif" | "endforeach" | "endforelse" => {
+                let expected = match dir {
+                    "endif" => "if",
+                    "endforeach" => "foreach",
+                    _ => "forelse",
+                };
+                match self.stack.pop() {
+                    Some((kind, seen)) if kind == expected && (kind != "forelse" || seen) => {}
+                    _ => {
+                        return Err(error(
+                            name,
+                            source,
+                            i,
+                            "unexpected or incomplete closing directive",
+                        ));
+                    }
+                };
+                self.out.push_str(if dir == "endif" {
+                    "{% endif %}"
+                } else {
+                    "{% endfor %}"
+                });
+            }
+            _ => unreachable!("routed by directive()"),
+        }
+        Ok(end)
+    }
+
+    fn loop_control(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        match dir {
+            "break" | "continue" => {
+                let is_loop = |(kind, empty): &&(&str, bool)| {
+                    *kind == "foreach" || (*kind == "forelse" && !*empty)
+                };
+                // `@break` ends the nearest loop or `@switch`; `@continue` always
+                // continues the nearest loop, even from inside a `@switch`.
+                let nearest = self
+                    .stack
+                    .iter()
+                    .rev()
+                    .find(|entry| is_loop(entry) || entry.0 == "switch")
+                    .map(|entry| entry.0);
+                let condition = if d.has_args {
                     let (arg, next) = argument(name, source, end)?;
                     end = next;
                     expression(name, source, i, arg)?;
-                    stack.push(("switch", false));
-                    switches.push(Switch { id: i, after: end, started: false, open: 0, default_seen: false });
-                    // Whitespace before the first case is rendered inside a block that never runs.
-                    out.push_str(&format!("{{% set __sword_sv_{i} = ({arg}) %}}{{% set __sword_sm_{i} = false %}}{{% set __sword_sd_{i} = false %}}{{% if false %}}"));
-                }
-                "case" | "default" if (dir == "case" && has_args) || (dir == "default" && !glued) => {
-                    if !matches!(stack.last(), Some(("switch", _))) {
-                        return Err(error(name, source, i, "@case and @default must be directly inside a @switch"));
+                    Some(arg)
+                } else {
+                    None
+                };
+                if dir == "break" && nearest == Some("switch") {
+                    if !matches!(self.stack.last(), Some(("switch", _))) {
+                        return Err(error(
+                            name,
+                            source,
+                            i,
+                            "@break in a @switch must be directly inside a @case or @default",
+                        ));
                     }
-                    let argument = if dir == "case" {
-                        let (arg, next) = argument(name, source, end)?;
-                        end = next;
-                        expression(name, source, i, arg)?;
-                        Some(arg)
-                    } else {
-                        None
-                    };
-                    let state = switches.last_mut().expect("switch state matches stack");
-                    if state.default_seen {
-                        return Err(error(name, source, i, "@default must be the last case"));
+                    let state = self
+                        .switches
+                        .last_mut()
+                        .expect("switch state matches stack");
+                    if !state.started {
+                        return Err(error(name, source, i, "@break before the first @case"));
                     }
-                    if state.started {
-                        out.push_str(&"{% endif %}".repeat(state.open));
-                    } else {
-                        if !source[state.after..i].trim().is_empty() {
-                            return Err(error(name, source, i, "only whitespace may appear between @switch and its first @case"));
-                        }
-                        out.push_str("{% endif %}");
-                        state.started = true;
-                    }
-                    state.open = 1;
+                    state.open += 1;
                     let id = state.id;
-                    match argument {
-                        Some(arg) => out.push_str(&format!("{{% if not __sword_sd_{id} and (__sword_sm_{id} or __sword_sv_{id} == ({arg})) %}}{{% set __sword_sm_{id} = true %}}")),
+                    if let Some(condition) = condition {
+                        self.out.push_str(&format!("{{% if {condition} %}}{{% set __sword_sd_{id} = true %}}{{% endif %}}{{% if not __sword_sd_{id} %}}"));
+                    } else {
+                        self.out.push_str(&format!(
+                            "{{% set __sword_sd_{id} = true %}}{{% if not __sword_sd_{id} %}}"
+                        ));
+                    }
+                } else {
+                    if !self.stack.iter().any(|entry| is_loop(&entry)) {
+                        return Err(error(name, source, i, "loop control outside a loop"));
+                    }
+                    match condition {
+                        Some(condition) => self
+                            .out
+                            .push_str(&format!("{{% if {condition} %}}{{% {dir} %}}{{% endif %}}")),
+                        None => self.out.push_str(&format!("{{% {dir} %}}")),
+                    }
+                }
+            }
+            _ => unreachable!("routed by directive()"),
+        }
+        Ok(end)
+    }
+
+    fn switch(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        match dir {
+            "switch" if d.has_args => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                expression(name, source, i, arg)?;
+                self.stack.push(("switch", false));
+                self.switches.push(Switch {
+                    id: i,
+                    after: end,
+                    started: false,
+                    open: 0,
+                    default_seen: false,
+                });
+                // Whitespace before the first case is rendered inside a block that never runs.
+                self.out.push_str(&format!("{{% set __sword_sv_{i} = ({arg}) %}}{{% set __sword_sm_{i} = false %}}{{% set __sword_sd_{i} = false %}}{{% if false %}}"));
+            }
+            "case" | "default"
+                if (dir == "case" && d.has_args) || (dir == "default" && !d.glued) =>
+            {
+                if !matches!(self.stack.last(), Some(("switch", _))) {
+                    return Err(error(
+                        name,
+                        source,
+                        i,
+                        "@case and @default must be directly inside a @switch",
+                    ));
+                }
+                let argument = if dir == "case" {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    expression(name, source, i, arg)?;
+                    Some(arg)
+                } else {
+                    None
+                };
+                let state = self
+                    .switches
+                    .last_mut()
+                    .expect("switch state matches stack");
+                if state.default_seen {
+                    return Err(error(name, source, i, "@default must be the last case"));
+                }
+                if state.started {
+                    self.out.push_str(&"{% endif %}".repeat(state.open));
+                } else {
+                    if !source[state.after..i].trim().is_empty() {
+                        return Err(error(
+                            name,
+                            source,
+                            i,
+                            "only whitespace may appear between @switch and its first @case",
+                        ));
+                    }
+                    self.out.push_str("{% endif %}");
+                    state.started = true;
+                }
+                state.open = 1;
+                let id = state.id;
+                match argument {
+                        Some(arg) => self.out.push_str(&format!("{{% if not __sword_sd_{id} and (__sword_sm_{id} or __sword_sv_{id} == ({arg})) %}}{{% set __sword_sm_{id} = true %}}")),
                         None => {
                             state.default_seen = true;
-                            out.push_str(&format!("{{% if not __sword_sd_{id} %}}"));
+                            self.out.push_str(&format!("{{% if not __sword_sd_{id} %}}"));
                         }
                     }
+            }
+            "endswitch" if !d.glued => {
+                if !matches!(self.stack.last(), Some(("switch", _))) {
+                    return Err(error(name, source, i, "unexpected @endswitch"));
                 }
-                "endswitch" if !glued => {
-                    if !matches!(stack.last(), Some(("switch", _))) {
-                        return Err(error(name, source, i, "unexpected @endswitch"));
+                self.stack.pop();
+                let state = self.switches.pop().expect("switch state matches stack");
+                if state.started {
+                    self.out.push_str(&"{% endif %}".repeat(state.open));
+                } else {
+                    if !source[state.after..i].trim().is_empty() {
+                        return Err(error(
+                            name,
+                            source,
+                            i,
+                            "only whitespace may appear between @switch and its first @case",
+                        ));
                     }
-                    stack.pop();
-                    let state = switches.pop().expect("switch state matches stack");
-                    if state.started {
-                        out.push_str(&"{% endif %}".repeat(state.open));
-                    } else {
-                        if !source[state.after..i].trim().is_empty() {
-                            return Err(error(name, source, i, "only whitespace may appear between @switch and its first @case"));
-                        }
-                        out.push_str("{% endif %}");
-                    }
+                    self.out.push_str("{% endif %}");
                 }
-                // Without an argument list these are ordinary text, such as `me@required.dev`.
-                "checked" | "selected" | "disabled" | "readonly" | "required" if has_args => {
-                    let (arg, next) = argument(name, source, end)?;
-                    end = next;
-                    expression(name, source, i, arg)?;
-                    out.push_str(&format!("{{% if {arg} %}}{dir}{{% endif %}}"));
+            }
+            _ => unreachable!("routed by directive()"),
+        }
+        Ok(end)
+    }
+
+    fn attribute(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        match dir {
+            "checked" | "selected" | "disabled" | "readonly" | "required" if d.has_args => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                expression(name, source, i, arg)?;
+                self.out
+                    .push_str(&format!("{{% if {arg} %}}{dir}{{% endif %}}"));
+            }
+            "class" | "style" if d.has_args => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                self.out
+                    .push_str(&css_attribute(name, source, i, dir, arg)?);
+            }
+            _ => unreachable!("routed by directive()"),
+        }
+        Ok(end)
+    }
+
+    fn conditions(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        match dir {
+            "isset" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                expression(name, source, i, arg)?;
+                self.stack.push(("isset", false));
+                self.out
+                    .push_str(&format!("{{% if {arg} is defined and {arg} != none %}}"));
+            }
+            "endisset" | "endempty" => {
+                let expected = if dir == "endisset" {
+                    "isset"
+                } else {
+                    "empty_check"
+                };
+                if !matches!(self.stack.pop(), Some((kind, _)) if kind == expected) {
+                    return Err(error(name, source, i, "unexpected closing directive"));
                 }
-                "class" | "style" if has_args => {
-                    let (arg, next) = argument(name, source, end)?;
-                    end = next;
-                    out.push_str(&css_attribute(name, source, i, dir, arg)?);
+                self.out.push_str("{% endif %}");
+            }
+            "empty" if source[end..].trim_start().starts_with('(') => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                expression(name, source, i, arg)?;
+                self.stack.push(("empty_check", false));
+                self.out
+                    .push_str(&format!("{{% if {arg} is not defined or not ({arg}) %}}"));
+            }
+            "unless" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                expression(name, source, i, arg)?;
+                self.stack.push(("unless", false));
+                self.out.push_str(&format!("{{% if not ({arg}) %}}"));
+            }
+            "endunless" => {
+                if !matches!(self.stack.pop(), Some(("unless", _))) {
+                    return Err(error(name, source, i, "unexpected @endunless"));
                 }
-                "isset" => {
-                    let (arg, next) = argument(name, source, end)?;
-                    end = next;
-                    expression(name, source, i, arg)?;
-                    stack.push(("isset", false));
-                    out.push_str(&format!("{{% if {arg} is defined and {arg} != none %}}"));
-                }
-                "endisset" | "endempty" => {
-                    let expected = if dir == "endisset" { "isset" } else { "empty_check" };
-                    if !matches!(stack.pop(), Some((kind, _)) if kind == expected) {
-                        return Err(error(name, source, i, "unexpected closing directive"));
-                    }
-                    out.push_str("{% endif %}");
-                }
-                "empty" if source[end..].trim_start().starts_with('(') => {
-                    let (arg, next) = argument(name, source, end)?;
-                    end = next;
-                    expression(name, source, i, arg)?;
-                    stack.push(("empty_check", false));
-                    out.push_str(&format!("{{% if {arg} is not defined or not ({arg}) %}}"));
-                }
-                "unless" => {
-                    let (arg, next) = argument(name, source, end)?;
-                    end = next;
-                    expression(name, source, i, arg)?;
-                    stack.push(("unless", false));
-                    out.push_str(&format!("{{% if not ({arg}) %}}"));
-                }
-                "endunless" => {
-                    if !matches!(stack.pop(), Some(("unless", _))) {
-                        return Err(error(name, source, i, "unexpected @endunless"));
-                    }
-                    out.push_str("{% endif %}");
-                }
+                self.out.push_str("{% endif %}");
+            }
+            _ => unreachable!("routed by directive()"),
+        }
+        Ok(end)
+    }
+
+    fn forms(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        match dir {
                 "props" => {
                     let (arg, next) = argument(name, source, end)?;
                     end = next;
-                    out.push_str(&prop_defaults(name, source, i, arg)?);
+                    self.out.push_str(&prop_defaults(name, source, i, arg)?);
                 }
                 "error" => {
                     let (arg, next) = argument(name, source, end)?;
@@ -1073,144 +1358,114 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                         Some(bag) => format!("form_errors[\"{bag}\"][\"{field}\"]"),
                     };
                     let bag_guard = bag.as_deref().filter(|bag| *bag != "default").map(|bag| format!("form_errors[\"{bag}\"] is defined and ")).unwrap_or_default();
-                    stack.push(("error", false));
-                    out.push_str(&format!("{{% if {bag_guard}{values} is defined and {values} %}}{{% with message = {values}[0] %}}"));
+                    self.stack.push(("error", false));
+                    self.out.push_str(&format!("{{% if {bag_guard}{values} is defined and {values} %}}{{% with message = {values}[0] %}}"));
                 }
                 "enderror" => {
-                    if !matches!(stack.pop(), Some(("error", _))) { return Err(error(name, source, i, "unexpected @enderror")); }
-                    out.push_str("{% endwith %}{% endif %}");
+                    if !matches!(self.stack.pop(), Some(("error", _))) { return Err(error(name, source, i, "unexpected @enderror")); }
+                    self.out.push_str("{% endwith %}{% endif %}");
                 }
-                "csrf" => out.push_str(
+                "csrf" => self.out.push_str(
                     "<input type=\"hidden\" name=\"_token\" value=\"{{ __sword_csrf_token(__sword_csrf) }}\" autocomplete=\"off\">",
                 ),
                 "method" => {
                     let (arg, next) = argument(name, source, end)?;
                     end = next;
                     expression(name, source, i, arg)?;
-                    out.push_str(&format!(
+                    self.out.push_str(&format!(
                         "<input type=\"hidden\" name=\"_method\" value=\"{{{{ {arg} }}}}\">"
                     ));
                 }
-                "push" | "stack" | "include" | "extends" | "section" | "yield" => {
-                    let (arg, next) = argument(name, source, end)?;
-                    end = next;
-                    let literal = arg.trim();
-                    if literal.len() < 2
-                        || !((literal.starts_with('\'') && literal.ends_with('\''))
-                            || (literal.starts_with('"') && literal.ends_with('"')))
-                    {
-                        return Err(error(name, source, i, "expected a quoted name"));
+            _ => unreachable!("routed by directive()"),
+        }
+        Ok(end)
+    }
+
+    fn layout(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        match dir {
+            "push" | "stack" | "include" | "extends" | "section" | "yield" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                let literal = arg.trim();
+                if literal.len() < 2
+                    || !((literal.starts_with('\'') && literal.ends_with('\''))
+                        || (literal.starts_with('"') && literal.ends_with('"')))
+                {
+                    return Err(error(name, source, i, "expected a quoted name"));
+                }
+                let value = &literal[1..literal.len() - 1];
+                if value.is_empty()
+                    || !value.chars().all(|c| {
+                        c.is_ascii_alphanumeric()
+                            || c == '_'
+                            || c == '-'
+                            || (matches!(dir, "include" | "extends") && c == '.')
+                    })
+                {
+                    return Err(error(name, source, i, "invalid template or section name"));
+                }
+                match dir {
+                    "push" => {
+                        self.stack.push(("push", false));
+                        self.pushes.push((value.to_owned(), i));
+                        self.out.push_str(&format!("{{% set __sword_push_{i} %}}"));
                     }
-                    let value = &literal[1..literal.len() - 1];
-                    if value.is_empty()
-                        || !value.chars().all(|c| {
-                            c.is_ascii_alphanumeric()
-                                || c == '_'
-                                || c == '-'
-                                || (matches!(dir, "include" | "extends") && c == '.')
-                        })
-                    {
-                        return Err(error(name, source, i, "invalid template or section name"));
-                    }
-                    match dir {
-                        "push" => {
-                            stack.push(("push", false));
-                            pushes.push((value.to_owned(), i));
-                            out.push_str(&format!("{{% set __sword_push_{i} %}}"));
+                    "stack" => self
+                        .out
+                        .push_str(&format!("{{{{ __sword_stack(\"{value}\") }}}}")),
+                    "include" | "extends" => {
+                        let (line, column) = line_column(source, i);
+                        if dir == "include" {
+                            self.out.push_str(&include(value, line, column));
+                        } else {
+                            self.out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\", {line}, {column}) %}}{{% extends \"{value}\" %}}"));
                         }
-                        "stack" => out.push_str(&format!("{{{{ __sword_stack(\"{value}\") }}}}")),
-                        "include" | "extends" => {
-                            let (line, column) = line_column(source, i);
-                            if dir == "include" { out.push_str(&include(value, line, column)); }
-                            else { out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\", {line}, {column}) %}}{{% extends \"{value}\" %}}")); }
-                        }
-                        "section" => {
-                            stack.push(("section", false));
-                            sections.push((value.to_owned(), i));
-                            out.push_str(&format!("{{% set __sword_section_{i} %}}"));
-                        }
-                        _ => out.push_str(&format!("{{{{ __sword_yield(\"{value}\") }}}}")),
                     }
-                }
-                "endpush" => {
-                    if !matches!(stack.pop(), Some(("push", _))) { return Err(error(name, source, i, "unexpected @endpush")); }
-                    let (value, id) = pushes.pop().expect("push stack matches directives");
-                    out.push_str(&format!("{{% endset %}}{{% set __sword_result_{id} = __sword_push(\"{value}\", __sword_push_{id}) %}}"));
-                }
-                "once" => {
-                    if source[end..].trim_start().starts_with('(') {
-                        return Err(error(name, source, i, "@once arguments are not supported"));
+                    "section" => {
+                        self.stack.push(("section", false));
+                        self.sections.push((value.to_owned(), i));
+                        self.out
+                            .push_str(&format!("{{% set __sword_section_{i} %}}"));
                     }
-                    stack.push(("once", false));
-                    out.push_str(&format!("{{% if __sword_once({i}) %}}"));
-                }
-                "endonce" => {
-                    if !matches!(stack.pop(), Some(("once", _))) { return Err(error(name, source, i, "unexpected @endonce")); }
-                    out.push_str("{% endif %}");
-                }
-                "endsection" => {
-                    if !matches!(stack.pop(), Some(("section", _))) {
-                        return Err(error(name, source, i, "unexpected @endsection"));
-                    }
-                    let (section, id) = sections.pop().expect("section stack matches directives");
-                    out.push_str(&format!("{{% endset %}}{{% set __sword_section_result_{id} = __sword_section(\"{section}\", __sword_section_{id}) %}}"));
-                }
-                "else" | "empty" => {
-                    let expected = if dir == "else" { "if" } else { "forelse" };
-                    match stack.last_mut() {
-                        Some((kind, seen)) if *kind == expected && !*seen => *seen = true,
-                        _ => return Err(error(name, source, i, "unexpected branch")),
-                    };
-                    out.push_str("{% else %}");
-                }
-                "endif" | "endforeach" | "endforelse" => {
-                    let expected = match dir {
-                        "endif" => "if",
-                        "endforeach" => "foreach",
-                        _ => "forelse",
-                    };
-                    match stack.pop() {
-                        Some((kind, seen)) if kind == expected && (kind != "forelse" || seen) => {}
-                        _ => {
-                            return Err(error(
-                                name,
-                                source,
-                                i,
-                                "unexpected or incomplete closing directive",
-                            ));
-                        }
-                    };
-                    out.push_str(if dir == "endif" {
-                        "{% endif %}"
-                    } else {
-                        "{% endfor %}"
-                    });
-                }
-                _ => {
-                    out.push('@');
-                    i += 1;
-                    preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+                    _ => self
+                        .out
+                        .push_str(&format!("{{{{ __sword_yield(\"{value}\") }}}}")),
                 }
             }
-            i = after_directive(source, end);
-            preserve_lines(source, input_start, i, &mut out, output_start);
-            map.record(input_start, i, &out, output_start);
-            continue;
+            "endpush" => {
+                if !matches!(self.stack.pop(), Some(("push", _))) {
+                    return Err(error(name, source, i, "unexpected @endpush"));
+                }
+                let (value, id) = self.pushes.pop().expect("push stack matches directives");
+                self.out.push_str(&format!("{{% endset %}}{{% set __sword_result_{id} = __sword_push(\"{value}\", __sword_push_{id}) %}}"));
+            }
+            "once" => {
+                if source[end..].trim_start().starts_with('(') {
+                    return Err(error(name, source, i, "@once arguments are not supported"));
+                }
+                self.stack.push(("once", false));
+                self.out.push_str(&format!("{{% if __sword_once({i}) %}}"));
+            }
+            "endonce" => {
+                if !matches!(self.stack.pop(), Some(("once", _))) {
+                    return Err(error(name, source, i, "unexpected @endonce"));
+                }
+                self.out.push_str("{% endif %}");
+            }
+            "endsection" => {
+                if !matches!(self.stack.pop(), Some(("section", _))) {
+                    return Err(error(name, source, i, "unexpected @endsection"));
+                }
+                let (section, id) = self
+                    .sections
+                    .pop()
+                    .expect("section stack matches directives");
+                self.out.push_str(&format!("{{% endset %}}{{% set __sword_section_result_{id} = __sword_section(\"{section}\", __sword_section_{id}) %}}"));
+            }
+            _ => unreachable!("routed by directive()"),
         }
-        let ch = rest.chars().next().expect("nonempty");
-        out.push(ch);
-        i += ch.len_utf8();
-        preserve_lines(source, input_start, i, &mut out, output_start);
-        map.record(input_start, i, &out, output_start);
+        Ok(end)
     }
-    if !components.is_empty() {
-        return Err(error(name, source, source.len(), "unclosed component tag"));
-    }
-    if !stack.is_empty() {
-        return Err(error(name, source, source.len(), "unclosed directive"));
-    }
-    map.rewrite_loop_fields(&mut out);
-    Ok(crate::source_map::Translation { text: out, map })
 }
