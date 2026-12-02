@@ -136,3 +136,30 @@ async fn component_views_use_laravels_finder() {
         "<article><h2>Welcome</h2><p>&lt;Ada&gt;</p></article>"
     );
 }
+
+#[tokio::test]
+async fn framework_finder_only_loads_taken_includes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create();
+    app.scope(async || {
+        assert_eq!(
+            view("conditional", data! { show => false })
+                .render()
+                .unwrap()
+                .as_str()
+                .trim(),
+            "safe"
+        );
+        assert!(
+            view("conditional", data! { show => true })
+                .render()
+                .is_err()
+        );
+    })
+    .await;
+}

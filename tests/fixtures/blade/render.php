@@ -1,0 +1,54 @@
+<?php
+
+declare(strict_types=1);
+
+require __DIR__.'/vendor/autoload.php';
+
+use Illuminate\Container\Container;
+use Illuminate\Events\Dispatcher;
+use Illuminate\Filesystem\Filesystem;
+use Illuminate\View\Compilers\BladeCompiler;
+use Illuminate\View\Engines\CompilerEngine;
+use Illuminate\View\Engines\EngineResolver;
+use Illuminate\View\Factory;
+use Illuminate\View\FileViewFinder;
+use Illuminate\Contracts\View\Factory as ViewFactory;
+
+function app($abstract = null, array $parameters = []) {
+    $container = Container::getInstance();
+    return $abstract === null ? $container : $container->make($abstract, $parameters);
+}
+
+$container = new Container();
+Container::setInstance($container);
+$files = new Filesystem();
+$cache = __DIR__.'/cache';
+if (!is_dir($cache)) { mkdir($cache, 0777, true); }
+foreach (glob($cache.'/*.php') as $compiled) { unlink($compiled); }
+$compiler = new BladeCompiler($files, $cache);
+$finder = new FileViewFinder($files, [__DIR__.'/views']);
+$engines = new EngineResolver();
+$engines->register('blade', fn () => new CompilerEngine($compiler, $files));
+$factory = new Factory($engines, $finder, new Dispatcher($container));
+$factory->setContainer($container);
+$container->instance(\Illuminate\Contracts\Foundation\Application::class, new class {
+    public function getNamespace(): string { return 'App\\'; }
+});
+$container->instance('view', $factory);
+$container->instance(ViewFactory::class, $factory);
+$container->instance('blade.compiler', $compiler);
+$container->instance('files', $files);
+
+$cases = [
+    'page' => ['customer' => '<Ada>', 'title' => 'Caller title', 'level' => 'urgent'],
+    'defaults' => [],
+    'overrides' => ['level' => 'warning'],
+    'attributes' => ['id' => 'caller"<&'],
+    'untaken' => ['show' => false],
+    'layout' => ['customer' => '<Ada>'],
+    'scope' => ['title' => 'Caller <title>'],
+];
+foreach ($cases as $case => $data) {
+    $html = $factory->make($case, $data)->render();
+    file_put_contents(__DIR__.'/expected/'.$case.'.html', $html);
+}

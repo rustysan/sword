@@ -95,6 +95,14 @@ fn expression(name: &str, source: &str, pos: usize, value: &str) -> Result<(), E
                 }
             }
             let word = &value[offset..end];
+            if word.starts_with("__sword_") {
+                return Err(error(
+                    name,
+                    source,
+                    pos + offset,
+                    "reserved expression name",
+                ));
+            }
             previous_value = !matches!(word, "and" | "or" | "not" | "in" | "is");
         } else {
             match c {
@@ -128,11 +136,17 @@ fn expression(name: &str, source: &str, pos: usize, value: &str) -> Result<(), E
     Ok(())
 }
 
+fn include(name: &str) -> String {
+    format!(
+        "{{% set __sword_depth = __sword_enter(\"{name}\") %}}{{% include \"{name}\" %}}{{{{ __sword_exit(__sword_depth) }}}}"
+    )
+}
+
 fn component_tag(
     name: &str,
     source: &str,
     start: usize,
-) -> Result<(String, String, usize, bool), Error> {
+) -> Result<(String, String, usize, Option<String>), Error> {
     let bytes = source.as_bytes();
     let mut i = start + 3; // <x-
     let tag_start = i;
@@ -146,6 +160,7 @@ fn component_tag(
         return Err(error(name, source, start, "invalid component name"));
     }
     let mut props = Vec::new();
+    let mut deferred = Vec::new();
     let mut prop_names = Vec::new();
     let mut attributes = Vec::new();
     let mut paired = false;
@@ -237,7 +252,9 @@ fn component_tag(
             "{}: {value}",
             serde_json::to_string(attribute_name)?
         ));
-        props.push(format!("{prop} = {value}"));
+        let temporary = format!("__sword_prop_{}", deferred.len());
+        props.push(format!("{temporary} = {value}"));
+        deferred.push(format!("{prop} = {temporary}"));
         i += 1;
     }
     props.push(format!("__sword_props = [{}]", prop_names.join(", ")));
@@ -250,11 +267,14 @@ fn component_tag(
     } else {
         props.push("slot = \"\"".to_owned());
         format!(
-            "{{% with {} %}}{{% include \"{component_name}\" %}}{{% endwith %}}",
-            props.join(", ")
+            "{{% with {} %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}",
+            props.join(", "),
+            deferred.join(", "),
+            include(&component_name)
         )
     };
-    Ok((compiled, component_name, i, paired))
+    let close = paired.then(|| format!("{{% endset %}}{{% set slot = (__sword_slot ~ slot)|safe %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}", deferred.join(", "), include(&component_name)));
+    Ok((compiled, component_name, i, close))
 }
 
 fn prop_defaults(name: &str, source: &str, pos: usize, argument: &str) -> Result<String, Error> {
@@ -410,6 +430,16 @@ fn attribute_expression(
     )))
 }
 
+fn after_directive(source: &str, end: usize) -> usize {
+    if source[end..].starts_with("\r\n") {
+        end + 2
+    } else if source[end..].starts_with('\n') {
+        end + 1
+    } else {
+        end
+    }
+}
+
 // Keep backend line numbers aligned without adding rendered whitespace: line breaks
 // removed by translation are inserted inside the emitted template tag.
 fn preserve_lines(source: &str, from: usize, to: usize, output: &mut String, output_from: usize) {
@@ -428,11 +458,10 @@ fn preserve_lines(source: &str, from: usize, to: usize, output: &mut String, out
     }
 }
 
-pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>), Error> {
-    let mut dependencies = Vec::new();
+pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
     let mut out = String::new();
     let mut stack: Vec<(&str, bool)> = Vec::new();
-    let mut components: Vec<(String, bool)> = Vec::new();
+    let mut components: Vec<(String, bool, String)> = Vec::new();
     let mut i = 0;
     while i < source.len() {
         let input_start = i;
@@ -482,7 +511,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                 return Err(error(name, source, i, "invalid slot name"));
             }
             match components.last_mut() {
-                Some((_, active)) if !*active => *active = true,
+                Some((_, active, _)) if !*active => *active = true,
                 _ => {
                     return Err(error(
                         name,
@@ -493,17 +522,17 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                 }
             }
             out.push_str(&format!("{{% endset %}}{{% set __sword_slot = (__sword_slot ~ slot)|safe %}}{{% set {slot} %}}"));
-            i += end + 1;
+            i = after_directive(source, i + end + 1);
             preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         if rest.starts_with("</x-slot>") {
             match components.last_mut() {
-                Some((_, active)) if *active => *active = false,
+                Some((_, active, _)) if *active => *active = false,
                 _ => return Err(error(name, source, i, "unexpected slot closing tag")),
             }
             out.push_str("{% endset %}{% set slot %}");
-            i += "</x-slot>".len();
+            i = after_directive(source, i + "</x-slot>".len());
             preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
@@ -513,23 +542,22 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                 .ok_or_else(|| error(name, source, i, "unclosed component closing tag"))?;
             let tag = &closing[..end];
             match components.pop() {
-                Some((component, false)) if component == format!("components.{tag}") => {
-                    out.push_str(&format!("{{% endset %}}{{% set slot = (__sword_slot ~ slot)|safe %}}{{% include \"{component}\" %}}{{% endwith %}}"));
+                Some((component, false, close)) if component == format!("components.{tag}") => {
+                    out.push_str(&close);
                 }
                 _ => return Err(error(name, source, i, "mismatched component closing tag")),
             }
-            i += end + 5;
+            i = after_directive(source, i + end + 5);
             preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
         if rest.starts_with("<x-") {
-            let (compiled, component, end, paired) = component_tag(name, source, i)?;
-            dependencies.push(component.clone());
-            if paired {
-                components.push((component, false));
+            let (compiled, component, end, close) = component_tag(name, source, i)?;
+            if let Some(close) = close {
+                components.push((component, false, close));
             }
             out.push_str(&compiled);
-            i = end;
+            i = after_directive(source, end);
             preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
@@ -611,7 +639,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                                 error(name, source, i, "expected 'collection as item'")
                             })?;
                             expression(name, source, i, iter)?;
-                            if var.trim().is_empty() || !var.trim().chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || var.trim().chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                            if var.trim().is_empty() || var.trim().starts_with("__sword_") || !var.trim().chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || var.trim().chars().next().is_some_and(|c| c.is_ascii_digit()) {
                                 return Err(error(name, source, i, "missing loop variable"));
                             }
                             stack.push((
@@ -683,8 +711,8 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
                     }
                     match dir {
                         "include" | "extends" => {
-                            dependencies.push(value.to_owned());
-                            out.push_str(&format!("{{% {dir} \"{value}\" %}}"))
+                            if dir == "include" { out.push_str(&include(value)); }
+                            else { out.push_str(&format!("{{% set __sword_extends = __sword_enter(\"{value}\") %}}{{% extends \"{value}\" %}}")); }
                         }
                         "section" => {
                             stack.push(("section", false));
@@ -737,7 +765,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
             continue;
                 }
             }
-            i = end;
+            i = after_directive(source, end);
             preserve_lines(source, input_start, i, &mut out, output_start);
             continue;
         }
@@ -752,5 +780,5 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>
     if !stack.is_empty() {
         return Err(error(name, source, source.len(), "unclosed directive"));
     }
-    Ok((out, dependencies))
+    Ok(out)
 }

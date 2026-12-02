@@ -280,3 +280,77 @@ fn errors_in_includes_identify_the_dependency_and_original_line() {
         matches!(error, Error::Syntax { ref template, line: 2, column: 1, .. } if template == "orders.broken")
     );
 }
+
+#[test]
+fn cycles_are_checked_only_when_dependencies_are_visited() {
+    use rust_avel_sword::{Config, Error};
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    assert_eq!(
+        engine
+            .render("visit.conditional", &json!({"show":false}))
+            .unwrap(),
+        " safe\n"
+    );
+    for (view, data) in [
+        ("visit.conditional", json!({"show":true})),
+        ("visit.include-cycle", json!({})),
+        ("visit.extends-a", json!({})),
+    ] {
+        let error = engine.render(view, &data).unwrap_err();
+        assert!(matches!(error, Error::Cycle(_)), "{view}: {error}");
+    }
+    let missing = engine
+        .render_source(
+            "missing",
+            "@if(show)@include('missing.view')@endif",
+            &json!({"show":true}),
+        )
+        .unwrap_err();
+    assert!(matches!(missing, Error::NotFound(ref name) if name == "missing.view"));
+}
+
+#[test]
+fn visited_dependencies_are_limited_to_64() {
+    use rust_avel_sword::{Config, Error};
+    let root = std::env::temp_dir().join(format!("sword-depth-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    for i in 0..65 {
+        std::fs::write(
+            root.join(format!("v{i}.sword.html")),
+            if i < 64 {
+                format!("@include('v{}')", i + 1)
+            } else {
+                "end".to_owned()
+            },
+        )
+        .unwrap();
+    }
+    let engine = Sword::new(Config {
+        roots: vec![root.clone()],
+    });
+    assert_eq!(engine.render("v1", &json!({})).unwrap(), "end");
+    let error = engine.render("v0", &json!({})).unwrap_err();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(matches!(error, Error::DependencyDepth(_)), "{error}");
+}
+
+#[test]
+fn repeated_includes_release_the_active_dependency() {
+    use rust_avel_sword::Config;
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    let source = "@include('orders.row')@include('orders.row')";
+    assert_eq!(
+        engine
+            .render_source("parent", source, &json!({"order":"<x>"}))
+            .unwrap(),
+        "<li>&lt;x&gt;</li>\n<li>&lt;x&gt;</li>\n"
+    );
+}

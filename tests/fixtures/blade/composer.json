@@ -1,0 +1,9 @@
+{
+  "name": "rust-avel/sword-blade-reference",
+  "description": "Blade reference renderer for Sword compatibility tests",
+  "require": {
+    "php": ">=8.2",
+    "laravel/framework": "12.75.0"
+  },
+  "config": {"sort-packages": true}
+}
