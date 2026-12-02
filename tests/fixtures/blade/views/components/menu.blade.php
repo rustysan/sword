@@ -1,0 +1,1 @@
+@props(['color' => 'gray'])<ul class="{{ $color }}">{{ $slot }}</ul>

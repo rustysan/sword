@@ -60,6 +60,8 @@ $cases = [
     'stack-family' => [],
     'stack-family-page' => [],
     'fragments' => ['items' => ['<a>', 'b'], 'name' => '<N>'],
+    'loops-meta' => ['rows' => [['a', 'b'], [], ['c']]],
+    'aware' => [],
     'untaken' => ['show' => false],
     'layout' => ['customer' => '<Ada>'],
     'scope' => ['title' => 'Caller <title>'],

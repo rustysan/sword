@@ -46,7 +46,7 @@ Sword expressions use `name` and `user.email`, not PHP's `$name` and `$user->ema
 - [ ] **Not supported:** `@while` / `@endwhile`.
 - [x] **Supported:** `@continue`, including conditional forms.
 - [x] **Supported:** loop `@break`, including conditional forms.
-- [ ] **Partial:** loop metadata supports `loop.index` (zero-based), `loop.iteration` (one-based), `loop.first`, and `loop.last`. `remaining`, `count`, `even`, `odd`, `depth`, and `parent` are outside the supported contract.
+- [x] **Supported:** loop metadata `loop.index` (zero-based), `iteration` (one-based), `remaining`, `count`, `first`, `last`, `even`, `odd`, `depth` (one-based) and `parent`, matching Blade's `$loop` in the `loops-meta` fixtures, including nested loops, `@forelse` empty branches and included views. `parent` is `none` in a top-level loop, so `loop.parent.index` there is an error. Blade's `null` counts for uncountable iterables do not occur, because Sword loops only over sequences and maps. `loop.length` and `loop.index0` are not part of the contract.
 
 Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` refers to the enclosing loop, when present.
 
@@ -88,7 +88,7 @@ Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` re
 
 - [ ] **Partial:** anonymous-style `<x-component-name>` components, default slots, and named slots are supported. Class-based Blade components are not supported. Named slots support both `<x-slot name="header">` and `<x-slot:header>`.
 - [x] **Supported:** `@props([...])` declares accepted props and defaults within Sword's component subset.
-- [ ] **Not supported:** `@aware([...])`.
+- [x] **Supported:** `@aware(['color' => 'gray', 'size'])` in a component reads each prop from the nearest enclosing component that was passed it, including components that wrap this one in their slot or render it in their template, and falls back to the default, or to `none` when there is none (Blade gives `null`). Defaults are evaluated only when needed. Keys use Sword's snake_case prop names, so `show-all="x"` is read as `'show_all'` where Blade reads `'showAll'`. Where several ancestors supply a key, the nearest by nesting wins; Blade can prefer a rendering ancestor over a nearer slot ancestor, which Sword does not copy.
 - [ ] **Not supported:** `@dynamicComponent`.
 - [x] **Supported:** `@csrf` uses the current Laravel session token through the adapter. It emits the hidden `_token` input with `autocomplete="off"`, as Blade does. Rendering outside a session fails with an error that says how to supply a token.
 - [x] **Supported:** `@method('PUT')` generates method spoofing input.

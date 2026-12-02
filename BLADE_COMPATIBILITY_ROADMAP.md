@@ -36,10 +36,10 @@ Acceptance: compare byte-for-byte Blade fixtures for evaluation order, empty and
 ## Milestone 3: Components and loop metadata
 
 - [x] Add the `<x-slot:name>` shorthand with the same scope and escaping as the existing named-slot form.
-- [ ] Define and implement `@aware` for supported ancestor props, including nested components, missing ancestors, and defaults.
+- [x] Define and implement `@aware` for supported ancestor props, including nested components, missing ancestors, and defaults.
 - [ ] Design a dynamic component syntax and safe lookup rules. Verify cycle and depth handling, caller scope, and diagnostics.
 - [ ] Investigate Rust-native typed or class-like components separately from Blade PHP class components; document the construction and data boundary before exposing an API.
-- [ ] Add useful loop metadata such as `remaining`, `count`, `even`, `odd`, `depth`, and `parent`, with explicit behavior for empty branches and nested loops.
+- [x] Add useful loop metadata such as `remaining`, `count`, `even`, `odd`, `depth`, and `parent`, with explicit behavior for empty branches and nested loops.
 - [ ] Evaluate `@for` and `@while` after specifying Sword expressions, termination behavior, and loop control. PHP `for` syntax is not automatically Sword syntax.
 
 Acceptance: add paired Blade comparisons where the semantics match; use Sword-specific tests for Rust-native or intentionally different behavior. Test nested components, slots, escaping, and source maps.

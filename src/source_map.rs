@@ -72,6 +72,30 @@ impl SourceMap {
                         "loop.index",
                         "(__sword_loop if __sword_loop is defined else loop).index",
                     ),
+                    (
+                        "loop.remaining",
+                        "(__sword_loop if __sword_loop is defined else loop).remaining",
+                    ),
+                    (
+                        "loop.count",
+                        "(__sword_loop if __sword_loop is defined else loop).count",
+                    ),
+                    (
+                        "loop.even",
+                        "(__sword_loop if __sword_loop is defined else loop).even",
+                    ),
+                    (
+                        "loop.odd",
+                        "(__sword_loop if __sword_loop is defined else loop).odd",
+                    ),
+                    (
+                        "loop.depth",
+                        "(__sword_loop if __sword_loop is defined else loop).depth",
+                    ),
+                    (
+                        "loop.parent",
+                        "(__sword_loop if __sword_loop is defined else loop).parent",
+                    ),
                 ] {
                     let before = text[..i].chars().next_back();
                     let after = tail.strip_prefix(from).and_then(|s| s.chars().next());

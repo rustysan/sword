@@ -380,6 +380,16 @@ fn component_tag(
         i += 1;
     }
     props.push(format!("__sword_props = [{}]", prop_names.join(", ")));
+    // Props passed to this component, nearest first, for `@aware` in descendants.
+    let passed = prop_names
+        .iter()
+        .enumerate()
+        .map(|(index, prop)| format!("{prop}: __sword_prop_{index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    props.push(format!(
+        "__sword_aware = __sword_aware_chain({{{passed}}}, (__sword_aware if __sword_aware is defined else none))"
+    ));
     props.push(format!("__sword_attrs = {{{}}}", attributes.join(", ")));
     props.push("__sword_declared = []".to_owned());
     let component_name = format!("components.{tag}");
@@ -400,54 +410,31 @@ fn component_tag(
     Ok((compiled, component_name, i, close))
 }
 
-fn prop_defaults(name: &str, source: &str, pos: usize, argument: &str) -> Result<String, Error> {
+/// Parse the `['name' => default, 'other']` list of `@props` and `@aware`.
+fn prop_list<'a>(
+    name: &str,
+    source: &str,
+    pos: usize,
+    directive: &str,
+    argument: &'a str,
+) -> Result<Vec<(&'a str, Option<&'a str>)>, Error> {
     if !name.starts_with("components.") {
         return Err(error(
             name,
             source,
             pos,
-            "@props is only valid in components",
+            &format!("@{directive} is only valid in components"),
         ));
     }
     let list = argument
         .trim()
         .strip_prefix('[')
         .and_then(|v| v.strip_suffix(']'))
-        .ok_or_else(|| error(name, source, pos, "@props expects a list"))?;
-    let mut entries = Vec::new();
-    let mut start = 0;
-    let mut quote = None;
-    let mut escape = false;
-    let mut depth = 0usize;
-    for (i, c) in list.char_indices() {
-        if let Some(q) = quote {
-            if escape {
-                escape = false;
-            } else if c == '\\' {
-                escape = true;
-            } else if c == q {
-                quote = None;
-            }
-        } else {
-            match c {
-                '\'' | '"' => quote = Some(c),
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth = depth.saturating_sub(1),
-                ',' if depth == 0 => {
-                    entries.push(&list[start..i]);
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-    }
-    if quote.is_some() || depth != 0 {
-        return Err(error(name, source, pos, "malformed @props list"));
-    }
-    entries.push(&list[start..]);
+        .ok_or_else(|| error(name, source, pos, &format!("@{directive} expects a list")))?;
+    let entries = split_list(list)
+        .ok_or_else(|| error(name, source, pos, &format!("malformed @{directive} list")))?;
     let mut seen = std::collections::HashSet::new();
-    let mut output = String::new();
-    let mut declared = Vec::new();
+    let mut parsed = Vec::new();
     for item in entries {
         let item = item.trim();
         if item.is_empty() {
@@ -474,12 +461,23 @@ fn prop_defaults(name: &str, source: &str, pos: usize, argument: &str) -> Result
                 name,
                 source,
                 pos,
-                "invalid or duplicate declared prop",
+                &format!("invalid or duplicate @{directive} prop"),
             ));
         }
-        declared.push(serde_json::to_string(&prop.replace('_', "-"))?);
         if let Some(default) = default {
             expression(name, source, pos, default)?;
+        }
+        parsed.push((prop, default));
+    }
+    Ok(parsed)
+}
+
+fn prop_defaults(name: &str, source: &str, pos: usize, argument: &str) -> Result<String, Error> {
+    let mut output = String::new();
+    let mut declared = Vec::new();
+    for (prop, default) in prop_list(name, source, pos, "props", argument)? {
+        declared.push(serde_json::to_string(&prop.replace('_', "-"))?);
+        if let Some(default) = default {
             output.push_str(&format!("{{% if \"{prop}\" not in __sword_props %}}{{% set {prop} = {default} %}}{{% endif %}}"));
         }
     }
@@ -487,6 +485,19 @@ fn prop_defaults(name: &str, source: &str, pos: usize, argument: &str) -> Result
         "{{% set __sword_declared = [{}] %}}{output}",
         declared.join(", ")
     ))
+}
+
+/// `@aware`: read props from the nearest enclosing components, then fall back to the
+/// default, or to `none` when there is none.
+fn aware_props(name: &str, source: &str, pos: usize, argument: &str) -> Result<String, Error> {
+    let mut output = String::new();
+    for (prop, default) in prop_list(name, source, pos, "aware", argument)? {
+        let fallback = default.unwrap_or("none");
+        output.push_str(&format!(
+            "{{% set {prop} = __sword_aware_get(__sword_aware, \"{prop}\") %}}{{% if {prop} is not defined %}}{{% set {prop} = {fallback} %}}{{% endif %}}"
+        ));
+    }
+    Ok(output)
 }
 
 fn attribute_expression(
@@ -1116,6 +1127,7 @@ impl<'a> Translator<'a> {
                 self.includes(d)?
             }
             "props" | "error" | "enderror" | "csrf" | "method" => self.forms(d)?,
+            "aware" if d.has_args => self.forms(d)?,
             "extends" => self.layout(d)?,
             "fragment" if d.has_args => self.fragment(d)?,
             "endfragment" => self.fragment(d)?,
@@ -1188,8 +1200,8 @@ impl<'a> Translator<'a> {
                             false,
                         ));
                         // Sword's own loop metadata lets `loop.index` outside a loop keep
-                        // meaning caller data. Bracket lookups avoid the field rewrite.
-                        self.out.push_str(&format!("{{% for {} in {} %}}{{% set __sword_loop = {{\"index\": loop[\"index0\"], \"iteration\": loop[\"index\"]}} %}}", var.trim(), iter.trim()));
+                        // meaning caller data; `__sword_loop_meta` takes `loop` itself, so it is not rewritten.
+                        self.out.push_str(&format!("{{% for {} in {} %}}{{% set __sword_loop = __sword_loop_meta(loop, (__sword_loop if __sword_loop is defined else none)) %}}", var.trim(), iter.trim()));
                     }
                 }
             }
@@ -1469,7 +1481,12 @@ impl<'a> Translator<'a> {
         let (name, source) = (self.name, self.source);
         let (dir, i, mut end) = (d.name, d.start, d.end);
         match dir {
-                "props" => {
+                "aware" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                self.out.push_str(&aware_props(name, source, i, arg)?);
+            }
+            "props" => {
                     let (arg, next) = argument(name, source, end)?;
                     end = next;
                     self.out.push_str(&prop_defaults(name, source, i, arg)?);

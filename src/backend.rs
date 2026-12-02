@@ -133,6 +133,9 @@ pub(crate) fn render_with_loader(
     env.add_function("__sword_require", require_value);
     env.add_function("__sword_csrf_token", csrf_token);
     env.add_function("__sword_each", each_pairs);
+    env.add_function("__sword_loop_meta", loop_meta);
+    env.add_function("__sword_aware_chain", aware_chain);
+    env.add_function("__sword_aware_get", aware_get);
     env.add_function("__sword_none_exist", none_exist);
     let existing = Arc::clone(&loader);
     env.add_function(
@@ -635,6 +638,106 @@ fn csrf_token(value: Value) -> Result<Value, minijinja::Error> {
     } else {
         Ok(value)
     }
+}
+
+/// The props passed to each enclosing component, nearest first, for `@aware`.
+fn aware_chain(own: Value, outer: Value) -> Result<Value, minijinja::Error> {
+    let mut chain = vec![own];
+    if !outer.is_none() && !outer.is_undefined() {
+        chain.extend(outer.try_iter()?);
+    }
+    Ok(Value::from(chain))
+}
+
+/// The nearest enclosing component's value for `key`, or undefined.
+fn aware_get(chain: Value, key: String) -> Result<Value, minijinja::Error> {
+    if chain.is_none() || chain.is_undefined() {
+        return Ok(Value::UNDEFINED);
+    }
+    for props in chain.try_iter()? {
+        if let Ok(value) = props.get_item(&Value::from(key.as_str()))
+            && !value.is_undefined()
+        {
+            return Ok(value);
+        }
+    }
+    Ok(Value::UNDEFINED)
+}
+
+/// Blade's `$loop` for one iteration: zero-based `index`, one-based `iteration`,
+/// `remaining`, `count`, `first`, `last`, `even`, `odd`, `depth` and `parent`.
+#[derive(Debug)]
+struct LoopMeta {
+    index0: usize,
+    count: Option<usize>,
+    last: bool,
+    depth: usize,
+    parent: Value,
+}
+
+impl minijinja::value::Object for LoopMeta {
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        let iteration = self.index0 + 1;
+        Some(match key.as_str()? {
+            "index" => Value::from(self.index0),
+            "iteration" => Value::from(iteration),
+            "first" => Value::from(self.index0 == 0),
+            "last" => Value::from(self.last),
+            "odd" => Value::from(!iteration.is_multiple_of(2)),
+            "even" => Value::from(iteration.is_multiple_of(2)),
+            "count" => self.count.map_or(Value::from(()), Value::from),
+            "remaining" => self
+                .count
+                .map_or(Value::from(()), |count| Value::from(count - iteration)),
+            "depth" => Value::from(self.depth),
+            "parent" => self.parent.clone(),
+            _ => return None,
+        })
+    }
+
+    fn enumerate(self: &Arc<Self>) -> minijinja::value::Enumerator {
+        minijinja::value::Enumerator::Str(&[
+            "index",
+            "iteration",
+            "remaining",
+            "count",
+            "first",
+            "last",
+            "even",
+            "odd",
+            "depth",
+            "parent",
+        ])
+    }
+}
+
+fn loop_meta(current: Value, parent: Value) -> Result<Value, minijinja::Error> {
+    let number = |name: &str| {
+        current
+            .get_attr(name)
+            .ok()
+            .and_then(|value| usize::try_from(value).ok())
+    };
+    let depth = if parent.is_none() || parent.is_undefined() {
+        1
+    } else {
+        parent
+            .get_attr("depth")
+            .ok()
+            .and_then(|value| usize::try_from(value).ok())
+            .map_or(1, |depth| depth + 1)
+    };
+    Ok(Value::from_object(LoopMeta {
+        index0: number("index0").unwrap_or(0),
+        count: number("length"),
+        last: current.get_attr("last").is_ok_and(|value| value.is_true()),
+        depth,
+        parent: if parent.is_undefined() {
+            Value::from(())
+        } else {
+            parent
+        },
+    }))
 }
 
 fn parent_marker(token: u64, section: &str) -> String {

@@ -1,0 +1,1 @@
+@props(['color'])<x-menu.item>wrapped</x-menu.item>
