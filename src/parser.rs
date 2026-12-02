@@ -1,0 +1,245 @@
+use crate::Error;
+
+fn error(name: &str, source: &str, pos: usize, msg: &str) -> Error {
+    let prefix = &source[..pos];
+    Error::Syntax {
+        template: name.into(),
+        line: prefix.bytes().filter(|b| *b == b'\n').count() + 1,
+        column: prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1,
+        message: msg.into(),
+    }
+}
+
+fn argument<'a>(name: &str, source: &'a str, pos: usize) -> Result<(&'a str, usize), Error> {
+    let bytes = source.as_bytes();
+    let mut i = pos;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'(') {
+        return Err(error(name, source, i, "expected '('"));
+    }
+    let start = i + 1;
+    let mut depth = 1usize;
+    let mut quote = None;
+    let mut escaped = false;
+    i += 1;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+        } else {
+            match c {
+                b'\'' | b'"' => quote = Some(c),
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok((&source[start..i], i + 1));
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    Err(error(name, source, pos, "unclosed directive argument"))
+}
+
+pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
+    let mut out = String::new();
+    let mut stack: Vec<(&str, bool)> = Vec::new();
+    let mut i = 0;
+    while i < source.len() {
+        let rest = &source[i..];
+        if rest.starts_with("{{--") {
+            let end = rest
+                .find("--}}")
+                .ok_or_else(|| error(name, source, i, "unclosed comment"))?
+                + 4;
+            for c in rest[..end].chars() {
+                if c == '\n' {
+                    out.push('\n');
+                }
+            }
+            i += end;
+            continue;
+        }
+        if rest.starts_with("{{") {
+            let bytes = rest.as_bytes();
+            let mut end = 2;
+            let mut quote = None;
+            let mut escaped = false;
+            while end < bytes.len() {
+                let c = bytes[end];
+                if let Some(q) = quote {
+                    if escaped {
+                        escaped = false;
+                    } else if c == b'\\' {
+                        escaped = true;
+                    } else if c == q {
+                        quote = None;
+                    }
+                } else if c == b'\'' || c == b'"' {
+                    quote = Some(c);
+                } else if c == b'}' && bytes.get(end + 1) == Some(&b'}') {
+                    break;
+                }
+                end += 1;
+            }
+            if end >= bytes.len() {
+                return Err(error(name, source, i, "unclosed interpolation"));
+            }
+            out.push_str(&rest[..end + 2]);
+            i += end + 2;
+            continue;
+        }
+        if rest.starts_with("@@") {
+            out.push('@');
+            i += 2;
+            continue;
+        }
+        if let Some(stripped) = rest.strip_prefix('@') {
+            let len = stripped
+                .bytes()
+                .take_while(|b| b.is_ascii_alphabetic())
+                .count();
+            let dir = &rest[1..1 + len];
+            let mut end = i + 1 + len;
+            match dir {
+                "if" | "elseif" | "foreach" | "forelse" => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    match dir {
+                        "if" => {
+                            stack.push(("if", false));
+                            out.push_str(&format!("{{% if {arg} %}}"));
+                        }
+                        "elseif" => {
+                            if !matches!(stack.last(), Some(("if", false))) {
+                                return Err(error(name, source, i, "unexpected @elseif"));
+                            }
+                            out.push_str(&format!("{{% elif {arg} %}}"));
+                        }
+                        _ => {
+                            let (iter, var) = arg.rsplit_once(" as ").ok_or_else(|| {
+                                error(name, source, i, "expected 'collection as item'")
+                            })?;
+                            if var.trim().is_empty() {
+                                return Err(error(name, source, i, "missing loop variable"));
+                            }
+                            stack.push((
+                                if dir == "forelse" {
+                                    "forelse"
+                                } else {
+                                    "foreach"
+                                },
+                                false,
+                            ));
+                            out.push_str(&format!("{{% for {} in {} %}}", var.trim(), iter.trim()));
+                        }
+                    }
+                }
+                "csrf" => out.push_str(
+                    "<input type=\"hidden\" name=\"_token\" value=\"{{ __sword_csrf }}\" autocomplete=\"off\">",
+                ),
+                "method" => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    out.push_str(&format!(
+                        "<input type=\"hidden\" name=\"_method\" value=\"{{{{ {arg} }}}}\">"
+                    ));
+                }
+                "include" | "extends" | "section" | "yield" => {
+                    let (arg, next) = argument(name, source, end)?;
+                    end = next;
+                    let literal = arg.trim();
+                    if literal.len() < 2
+                        || !((literal.starts_with('\'') && literal.ends_with('\''))
+                            || (literal.starts_with('"') && literal.ends_with('"')))
+                    {
+                        return Err(error(name, source, i, "expected a quoted name"));
+                    }
+                    let value = &literal[1..literal.len() - 1];
+                    if value.is_empty()
+                        || !value.chars().all(|c| {
+                            c.is_ascii_alphanumeric()
+                                || c == '_'
+                                || c == '-'
+                                || (matches!(dir, "include" | "extends") && c == '.')
+                        })
+                    {
+                        return Err(error(name, source, i, "invalid template or section name"));
+                    }
+                    match dir {
+                        "include" | "extends" => {
+                            out.push_str(&format!("{{% {dir} \"{value}\" %}}"))
+                        }
+                        "section" => {
+                            stack.push(("section", false));
+                            out.push_str(&format!("{{% block {value} %}}"));
+                        }
+                        _ => out.push_str(&format!("{{% block {value} %}}{{% endblock %}}")),
+                    }
+                }
+                "endsection" => {
+                    if !matches!(stack.pop(), Some(("section", _))) {
+                        return Err(error(name, source, i, "unexpected @endsection"));
+                    }
+                    out.push_str("{% endblock %}");
+                }
+                "else" | "empty" => {
+                    let expected = if dir == "else" { "if" } else { "forelse" };
+                    match stack.last_mut() {
+                        Some((kind, seen)) if *kind == expected && !*seen => *seen = true,
+                        _ => return Err(error(name, source, i, "unexpected branch")),
+                    };
+                    out.push_str("{% else %}");
+                }
+                "endif" | "endforeach" | "endforelse" => {
+                    let expected = match dir {
+                        "endif" => "if",
+                        "endforeach" => "foreach",
+                        _ => "forelse",
+                    };
+                    match stack.pop() {
+                        Some((kind, seen)) if kind == expected && (kind != "forelse" || seen) => {}
+                        _ => {
+                            return Err(error(
+                                name,
+                                source,
+                                i,
+                                "unexpected or incomplete closing directive",
+                            ));
+                        }
+                    };
+                    out.push_str(if dir == "endif" {
+                        "{% endif %}"
+                    } else {
+                        "{% endfor %}"
+                    });
+                }
+                _ => {
+                    out.push('@');
+                    i += 1;
+                    continue;
+                }
+            }
+            i = end;
+            continue;
+        }
+        let ch = rest.chars().next().expect("nonempty");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    if !stack.is_empty() {
+        return Err(error(name, source, source.len(), "unclosed directive"));
+    }
+    Ok(out)
+}

@@ -11,7 +11,7 @@ publish = false
 
 [features]
 default = []
-laravel = ["dep:laravel"]
+laravel = ["dep:laravel", "laravel/minijinja"]
 
 [dependencies]
 minijinja = { version = "2", features = ["loader"] }
@@ -19,3 +19,6 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }

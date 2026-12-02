@@ -1,0 +1,33 @@
+use std::path::PathBuf;
+
+/// A Sword lookup, syntax, or rendering failure.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid view name: {0}")]
+    InvalidName(String),
+    #[error("view not found: {0}")]
+    NotFound(String),
+    #[error("failed reading {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{template}:{line}:{column}: {message}")]
+    Syntax {
+        template: String,
+        line: usize,
+        column: usize,
+        message: String,
+    },
+    #[error("{template}:{line}: {message}")]
+    Render {
+        template: String,
+        line: usize,
+        message: String,
+    },
+    #[error("view data contains a number outside the supported range: {0}")]
+    Number(String),
+    #[error("could not serialize view data: {0}")]
+    Data(#[from] serde_json::Error),
+}

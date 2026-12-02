@@ -1,3 +1,22 @@
 # rust-avel-sword
 
-Sword is under development and is not published. See [SPEC.md](SPEC.md) for the intended design.
+Unpublished, incomplete prototype of a Blade-inspired HTML renderer. Do not rely on it for Blade compatibility yet. The standalone crate uses MiniJinja 2 privately and has no Laravel dependency in its default feature graph.
+
+```rust
+use rust_avel_sword::Sword;
+use serde_json::json;
+
+let html = Sword::default().render_source(
+    "greeting", "Hello {{ name }}", &json!({"name": "<Ada>"})
+)?;
+assert_eq!(html, "Hello &lt;Ada&gt;");
+# Ok::<(), rust_avel_sword::Error>(())
+```
+
+`Sword::render` resolves dotted names to `.sword.html` under ordered `Config::roots`, defaulting to `resources/views`. `Config::from_env()` reads `SWORD_VIEWS` at startup. Rendering reads source on every call; there is no template cache. Lookup rejects path separators and traversal in names.
+
+The prototype supports escaped interpolation, Blade comments, `@@`, `@if` / `@elseif` / `@else`, `@foreach`, `@forelse` / `@empty`, literal-name `@include`, `@extends`, `@section` / `@endsection`, `@yield`, `@csrf` and `@method`. Includes inherit their caller’s scope. Layouts and includes search roots in order; Laravel resolves them through its view finder. Section names must be identifiers. Expressions currently follow MiniJinja 2 semantics; missing values are errors. Whitespace is retained except for directives and comments. This is not yet a backend-independent expression contract. Backend errors report translated source lines, which may differ when directives contain newlines; syntax errors include original source line and column. Only trusted template authors should supply templates: expressions have not yet been restricted to the intended Sword subset.
+
+With the optional `laravel` feature, `rust_avel_sword::laravel::SwordServiceProvider` registers the `sword.html` extension with Laravel Rust 0.1.0. Laravel tries the most recently registered extension first, so this provider gives Sword precedence over an existing `.html` engine when registered later. A Laravel bootstrap fixture verifies mixed views, precedence, and session-backed CSRF fields. It currently rejects fragments, plain-text rendering, and trusted view markup. Laravel Rust 0.1.0 requires Rust 1.99 or newer; standalone was checked with Rust 1.98. An independent MSRV has not been established.
+
+Components, slots, validation helpers, loop metadata, expression conformance, source maps, and Blade comparison fixtures remain unimplemented. Dependency cycles are only bounded by the backend recursion limit; explicit cycle diagnostics are not yet implemented. See [SPEC.md](SPEC.md) for the full target.

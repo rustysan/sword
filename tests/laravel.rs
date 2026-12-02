@@ -1,0 +1,71 @@
+#![cfg(feature = "laravel")]
+use laravel::{
+    Application,
+    config::Env,
+    view::{data, view},
+};
+use rust_avel_sword::laravel::SwordServiceProvider;
+
+#[tokio::test]
+async fn sword_and_jinja_resolve_together() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create();
+    let (sword, jinja) = app
+        .scope(async || {
+            (
+                view("shared", data! { name => "<Ada>" })
+                    .render()
+                    .unwrap()
+                    .into_string(),
+                view("other", data! { name => "<Ada>" })
+                    .render()
+                    .unwrap()
+                    .into_string(),
+            )
+        })
+        .await;
+    assert_eq!(sword.trim(), "Sword &lt;Ada&gt;");
+    assert_eq!(jinja.trim(), "Jinja &lt;Ada&gt;");
+}
+
+#[tokio::test]
+async fn csrf_uses_current_request_session() {
+    use laravel::{http::Request, routing::Router, testing::MakesHttpRequests};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+        })
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/form", |request: Request| async move {
+                    Ok::<_, laravel::Error>(format!(
+                        "{}{}",
+                        request.session()?.token(),
+                        view("form", ()).render()?
+                    ))
+                });
+            });
+        })
+        .create();
+    let response = app.get("/form").await;
+    let body = response.assert_ok().text();
+    let (token, html) = body.split_at(40);
+    assert_eq!(
+        html.trim(),
+        format!(
+            "<form><input type=\"hidden\" name=\"_token\" value=\"{token}\" autocomplete=\"off\"><input type=\"hidden\" name=\"_method\" value=\"PUT\"></form>"
+        )
+    );
+}
