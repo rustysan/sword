@@ -39,7 +39,8 @@ pub(crate) fn render_with_loader(
     data: &impl Serialize,
     loader: impl Fn(&str) -> Result<Option<String>, minijinja::Error> + Send + Sync + 'static,
 ) -> Result<String, Error> {
-    let translated = parser::translate(name, source)?;
+    let mut templates = std::collections::HashMap::new();
+    collect(name, source, &loader, &mut Vec::new(), &mut templates)?;
     let mut env = Environment::new();
     env.set_auto_escape_callback(|_| AutoEscape::Html);
     env.set_undefined_behavior(UndefinedBehavior::Strict);
@@ -48,15 +49,10 @@ pub(crate) fn render_with_loader(
         "errors",
         Value::from_iter(std::iter::empty::<(String, Value)>()),
     );
-    env.set_loader(move |name| {
-        loader(name)?
-            .map(|source| {
-                parser::translate(name, &source).map_err(|e| {
-                    minijinja::Error::new(minijinja::ErrorKind::SyntaxError, e.to_string())
-                })
-            })
-            .transpose()
-    });
+    let translated = templates
+        .remove(name)
+        .ok_or_else(|| Error::NotFound(name.to_owned()))?;
+    env.set_loader(move |name| Ok(templates.get(name).cloned()));
     let fail = |e: minijinja::Error| Error::Render {
         template: e.name().unwrap_or(name).into(),
         line: e.line().unwrap_or(1),
@@ -68,6 +64,48 @@ pub(crate) fn render_with_loader(
         .map_err(&fail)?
         .render(data)
         .map_err(fail)
+}
+
+fn collect(
+    name: &str,
+    source: &str,
+    loader: &impl Fn(&str) -> Result<Option<String>, minijinja::Error>,
+    active: &mut Vec<String>,
+    templates: &mut std::collections::HashMap<String, String>,
+) -> Result<(), Error> {
+    if let Some(start) = active.iter().position(|current| current == name) {
+        let mut cycle = active[start..].to_vec();
+        cycle.push(name.to_owned());
+        return Err(Error::Cycle(cycle.join(" -> ")));
+    }
+    if templates.contains_key(name) {
+        return Ok(());
+    }
+    if active.len() >= 64 {
+        return Err(Error::DependencyDepth(name.to_owned()));
+    }
+    let (translated, dependencies) = parser::translate(name, source)?;
+    active.push(name.to_owned());
+    for dependency in dependencies {
+        if active.iter().any(|current| current == &dependency) {
+            let mut cycle = active.clone();
+            cycle.push(dependency);
+            return Err(Error::Cycle(cycle.join(" -> ")));
+        }
+        if !templates.contains_key(&dependency) {
+            let dependency_source = loader(&dependency)
+                .map_err(|error| Error::Render {
+                    template: dependency.clone(),
+                    line: 1,
+                    message: error.to_string(),
+                })?
+                .ok_or_else(|| Error::NotFound(dependency.clone()))?;
+            collect(&dependency, &dependency_source, loader, active, templates)?;
+        }
+    }
+    active.pop();
+    templates.insert(name.to_owned(), translated);
+    Ok(())
 }
 
 fn to_value(value: serde_json::Value) -> Result<Value, Error> {

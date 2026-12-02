@@ -26,6 +26,10 @@ pub enum Error {
         line: usize,
         message: String,
     },
+    #[error("template dependency cycle: {0}")]
+    Cycle(String),
+    #[error("template dependency depth exceeds 64 at {0}")]
+    DependencyDepth(String),
     #[error("view data contains a number outside the supported range: {0}")]
     Number(String),
     #[error("could not serialize view data: {0}")]

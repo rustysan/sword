@@ -93,3 +93,23 @@ async fn validation_errors_use_laravel_view_data() {
         .await;
     assert_eq!(html.trim(), "<p>&lt;invalid&gt;</p>");
 }
+
+#[tokio::test]
+async fn included_views_use_laravel_finder() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create();
+    let html = app
+        .scope(async || {
+            view("parent", data! { name => "<Ada>" })
+                .render()
+                .unwrap()
+                .into_string()
+        })
+        .await;
+    assert_eq!(html.trim(), "<section>&lt;Ada&gt;\n</section>");
+}

@@ -140,3 +140,15 @@ fn validation_message_is_scoped_and_escaped() {
         "<p>&lt;invalid&gt;</p>"
     );
 }
+
+#[test]
+fn cyclic_dependencies_return_a_cycle_error() {
+    use rust_avel_sword::{Config, Error};
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    let error = engine.render("cycles.a", &json!({})).unwrap_err();
+    assert!(matches!(error, Error::Cycle(ref path) if path == "cycles.a -> cycles.b -> cycles.a"));
+}

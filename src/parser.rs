@@ -128,7 +128,8 @@ fn expression(name: &str, source: &str, pos: usize, value: &str) -> Result<(), E
     Ok(())
 }
 
-pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
+pub(crate) fn translate(name: &str, source: &str) -> Result<(String, Vec<String>), Error> {
+    let mut dependencies = Vec::new();
     let mut out = String::new();
     let mut stack: Vec<(&str, bool)> = Vec::new();
     let mut i = 0;
@@ -286,6 +287,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
                     }
                     match dir {
                         "include" | "extends" => {
+                            dependencies.push(value.to_owned());
                             out.push_str(&format!("{{% {dir} \"{value}\" %}}"))
                         }
                         "section" => {
@@ -348,5 +350,5 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<String, Error> {
     if !stack.is_empty() {
         return Err(error(name, source, source.len(), "unclosed directive"));
     }
-    Ok(out)
+    Ok((out, dependencies))
 }
