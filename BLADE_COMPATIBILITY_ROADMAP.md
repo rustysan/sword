@@ -40,7 +40,7 @@ Acceptance: compare byte-for-byte Blade fixtures for evaluation order, empty and
 - [x] Add `<x-dynamic-component :component="...">`. The name is validated at render time and always placed under `components.`; cycle and depth checks, caller scope and diagnostics are the same as for a static component. Blade's own dynamic component cannot take `<x-slot name="...">` slots, so Sword is a superset there.
 - [ ] Investigate Rust-native typed or class-like components separately from Blade PHP class components; document the construction and data boundary before exposing an API. A design proposal is in [TYPED_COMPONENTS_DESIGN.md](TYPED_COMPONENTS_DESIGN.md); it awaits decisions before implementation.
 - [x] Add useful loop metadata such as `remaining`, `count`, `even`, `odd`, `depth`, and `parent`, with explicit behavior for empty branches and nested loops.
-- [ ] Evaluate `@for` and `@while` after specifying Sword expressions, termination behavior, and loop control. PHP `for` syntax is not automatically Sword syntax.
+- [x] Evaluate `@for` and `@while`. Decision: not added. Counted loops use the range syntax `@foreach(0..5 as i)` / `0..=5`, which terminates by construction and keeps loop metadata; `@while` is omitted because templates have no mutable state and no termination bound.
 
 Acceptance: add paired Blade comparisons where the semantics match; use Sword-specific tests for Rust-native or intentionally different behavior. Test nested components, slots, escaping, and source maps.
 

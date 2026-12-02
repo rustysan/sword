@@ -271,6 +271,85 @@ fn with_bindings(pairs: &[(String, String)]) -> (String, &'static str) {
     }
 }
 
+/// The source of `@foreach`, `@forelse` and `@each`: an expression, or an integer range
+/// written like Rust's, `a..b` (without `b`) or `a..=b` (with `b`).
+///
+/// Each end is an ordinary expression, so `1..count` and `0..items.length - 1` work. A range
+/// whose start is not below its end is empty, and MiniJinja refuses ranges of more than
+/// 100,000 elements, which keeps a runaway bound from allocating without limit.
+fn iteration_source(name: &str, source: &str, pos: usize, text: &str) -> Result<String, Error> {
+    let text = text.trim();
+    if text.contains("...") && split_range(text).is_none() && !text.contains(['\'', '"']) {
+        return Err(error(
+            name,
+            source,
+            pos,
+            "a range is written `a..b` or `a..=b`",
+        ));
+    }
+    let Some((start, end, inclusive)) = split_range(text) else {
+        expression(name, source, pos, text)?;
+        return Ok(text.to_owned());
+    };
+    let (start, end) = (start.trim(), end.trim());
+    if start.is_empty() || end.is_empty() {
+        return Err(error(
+            name,
+            source,
+            pos,
+            "a range needs a start and an end, as in 0..5",
+        ));
+    }
+    if split_range(end).is_some() || end.starts_with('=') {
+        return Err(error(name, source, pos, "a range has exactly one `..`"));
+    }
+    expression(name, source, pos, start)?;
+    expression(name, source, pos, end)?;
+    let upper = if inclusive {
+        format!("({end}) + 1")
+    } else {
+        format!("({end})")
+    };
+    Ok(format!("range(({start}), {upper})"))
+}
+
+/// Split `a..b` or `a..=b` at the first top-level `..`.
+fn split_range(text: &str) -> Option<(&str, &str, bool)> {
+    let bytes = text.as_bytes();
+    let (mut depth, mut quote, mut escaped) = (0usize, None, false);
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+        } else {
+            match c {
+                b'\'' | b'"' => quote = Some(c),
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                b'.' if depth == 0 && bytes.get(i + 1) == Some(&b'.') => {
+                    // `...` is not a range.
+                    if bytes.get(i + 2) == Some(&b'.') {
+                        return None;
+                    }
+                    let inclusive = bytes.get(i + 2) == Some(&b'=');
+                    let rest = i + if inclusive { 3 } else { 2 };
+                    return Some((&text[..i], &text[rest..], inclusive));
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn component_tag(
     name: &str,
     source: &str,
@@ -1206,7 +1285,7 @@ impl<'a> Translator<'a> {
                         let (iter, var) = arg.rsplit_once(" as ").ok_or_else(|| {
                             error(name, source, i, "expected 'collection as item'")
                         })?;
-                        expression(name, source, i, iter)?;
+                        let iter = iteration_source(name, source, i, iter)?;
                         if var.trim().is_empty()
                             || var.trim().starts_with("__sword_")
                             || !var
@@ -1231,7 +1310,7 @@ impl<'a> Translator<'a> {
                         ));
                         // Sword's own loop metadata lets `loop.index` outside a loop keep
                         // meaning caller data; `__sword_loop_meta` takes `loop` itself, so it is not rewritten.
-                        self.out.push_str(&format!("{{% for {} in {} %}}{{% set __sword_loop = __sword_loop_meta(loop, (__sword_loop if __sword_loop is defined else none)) %}}", var.trim(), iter.trim()));
+                        self.out.push_str(&format!("{{% for {} in {} %}}{{% set __sword_loop = __sword_loop_meta(loop, (__sword_loop if __sword_loop is defined else none)) %}}", var.trim(), iter));
                     }
                 }
             }
@@ -1671,7 +1750,7 @@ impl<'a> Translator<'a> {
                     "expected @each('view', items, 'item') with an optional empty view",
                 )?;
                 let view = view_name(name, source, i, parts[0])?;
-                expression(name, source, i, parts[1])?;
+                let items = iteration_source(name, source, i, parts[1])?;
                 let item = parts[2].trim();
                 let item = item
                     .len()
@@ -1714,7 +1793,6 @@ impl<'a> Translator<'a> {
                         }
                     }
                 };
-                let items = parts[1].trim();
                 self.out.push_str(&format!(
                     "{{% set __sword_each_{i} = __sword_each({items}) %}}{{% if __sword_each_{i} %}}{{% for __sword_ek_{i}, __sword_ev_{i} in __sword_each_{i} %}}{{% with {item} = __sword_ev_{i}, key = __sword_ek_{i} %}}{}{{% endwith %}}{{% endfor %}}{{% else %}}{empty}{{% endif %}}",
                     include(view, line, column)

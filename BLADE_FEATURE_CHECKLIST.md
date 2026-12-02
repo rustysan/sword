@@ -40,10 +40,10 @@ Sword expressions use `name` and `user.email`, not PHP's `$name` and `$user->ema
 
 ## Loops and iteration
 
-- [ ] **Not supported:** `@for` / `@endfor`.
+- [x] **Intentionally unsupported, replaced by ranges:** `@for` / `@endfor`. Use `@foreach(0..5 as i)` or `@foreach(1..=5 as i)` (see the README's Ranges section); `@forelse` and `@each` accept ranges too.
 - [x] **Supported:** `@foreach(items as item)` / `@endforeach`.
 - [x] **Supported:** `@forelse(items as item)` / `@empty` / `@endforelse`.
-- [ ] **Not supported:** `@while` / `@endwhile`.
+- [x] **Intentionally unsupported:** `@while` / `@endwhile`. Sword has no mutable state in templates and an unbounded loop has no termination guarantee; use a bounded range or `@foreach`.
 - [x] **Supported:** `@continue`, including conditional forms.
 - [x] **Supported:** loop `@break`, including conditional forms.
 - [x] **Supported:** loop metadata `loop.index` (zero-based), `iteration` (one-based), `remaining`, `count`, `first`, `last`, `even`, `odd`, `depth` (one-based) and `parent`, matching Blade's `$loop` in the `loops-meta` fixtures, including nested loops, `@forelse` empty branches and included views. `parent` is `none` in a top-level loop, so `loop.parent.index` there is an error. Blade's `null` counts for uncountable iterables do not occur, because Sword loops only over sequences and maps. `loop.length` and `loop.index0` are not part of the contract.
