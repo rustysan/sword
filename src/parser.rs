@@ -739,7 +739,25 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
             map.record(input_start, i, &out, output_start);
             continue;
         }
-        if rest.starts_with("{{") {
+        if rest.starts_with("{!!") {
+            return Err(error(
+                name,
+                source,
+                i,
+                "raw output `{!! !!}` is not supported",
+            ));
+        }
+        if let Some(inner) = rest.strip_prefix("{{") {
+            // `{{--` comments were handled above; MiniJinja would read `{{-` and `-}}` as
+            // whitespace control, which Sword does not have.
+            if inner.starts_with(['-', '+']) {
+                return Err(error(
+                    name,
+                    source,
+                    i,
+                    "whitespace control markers are not supported",
+                ));
+            }
             let bytes = rest.as_bytes();
             let mut end = 2;
             let mut quote = None;
@@ -763,6 +781,14 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
             }
             if end >= bytes.len() {
                 return Err(error(name, source, i, "unclosed interpolation"));
+            }
+            if rest[..end].ends_with(['-', '+']) {
+                return Err(error(
+                    name,
+                    source,
+                    i + end - 1,
+                    "whitespace control markers are not supported",
+                ));
             }
             if let Some(translated) = attribute_expression(name, source, i + 2, &rest[2..end])? {
                 out.push_str(&translated);

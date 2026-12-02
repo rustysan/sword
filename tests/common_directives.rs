@@ -171,3 +171,40 @@ fn class_condition_errors_keep_the_original_line() {
         .unwrap_err();
     assert!(matches!(error, Error::Render { line: 2, .. }), "{error}");
 }
+
+#[test]
+fn raw_output_and_whitespace_control_are_syntax_errors() {
+    use rust_avel_sword::Error;
+    let sword = Sword::default();
+    for (source, line, column) in [
+        ("{!! html !!}", 1, 1),
+        ("a\n  {!! html !!}", 2, 3),
+        ("a  {{- x }}", 1, 4),
+        ("{{+ x }}", 1, 1),
+        ("{{ x -}}", 1, 6),
+        ("{{ x +}}", 1, 6),
+    ] {
+        match sword.render_source("trim", source, &json!({"x": 1, "html": "<b>"})) {
+            Err(Error::Syntax {
+                line: l, column: c, ..
+            }) => assert_eq!((l, c), (line, column), "{source}"),
+            other => panic!("{source}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn spaced_minus_comments_and_literals_are_unaffected() {
+    let sword = Sword::default();
+    let data = json!({"x": 3});
+    assert_eq!(
+        sword
+            .render_source(
+                "ok",
+                "{{ -x }}|{{ x - 1 }}|{{-- note --}}|@{{ {!! }}|@verbatim{!! a !!}@endverbatim",
+                &data
+            )
+            .unwrap(),
+        "-3|2||{{ {!! }}|{!! a !!}"
+    );
+}

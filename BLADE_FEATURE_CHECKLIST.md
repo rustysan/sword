@@ -12,7 +12,7 @@ Sword expressions use `name` and `user.email`, not PHP's `$name` and `$user->ema
 ## Echoing, escaping, and comments
 
 - [x] **Supported:** `{{ name }}` outputs HTML-escaped data.
-- [ ] **Not supported:** `{!! $html !!}` raw, unescaped interpolation.
+- [ ] **Not supported:** `{!! $html !!}` raw, unescaped interpolation. It is rejected with a syntax error rather than rendered as text; `{{-` and `-}}` whitespace-control markers are rejected the same way.
 - [x] **Supported:** `{{-- Comment --}}` removes a template comment from the output.
 - [x] **Supported:** `@{{ var }}` leaves an expression for a frontend framework.
 - [x] **Supported:** `@@directive` outputs a literal directive, such as `@@if` → `@if`.
