@@ -74,11 +74,14 @@ fn loop_fields_outside_a_loop_read_caller_data() {
 #[test]
 fn included_views_see_the_enclosing_loop_metadata() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     assert_eq!(
         engine
             .render_source(

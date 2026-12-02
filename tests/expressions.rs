@@ -7,9 +7,14 @@ fn render(source: &str, data: &Value) -> Result<String, Error> {
 }
 
 fn with_components() -> Sword {
-    Sword::new(Config {
-        roots: vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views")],
-    })
+    Sword::new(
+        Config::builder()
+            .roots(vec![
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    )
 }
 
 #[test]

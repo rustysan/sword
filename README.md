@@ -13,7 +13,7 @@ assert_eq!(html, "Hello &lt;Ada&gt;");
 # Ok::<(), rust_avel_sword::Error>(())
 ```
 
-`Sword::render` resolves dotted names to `.sword.html` under ordered `Config::roots`, defaulting to `resources/views`. `Config::from_env()` reads `SWORD_VIEWS` at startup. Rendering reads each visited source on every call and uses a bounded in-memory artifact cache; there is no persistent template cache. Includes, components, and layouts are loaded when execution reaches them, so an include in an untaken branch is not resolved. Visited cycles return a typed error, and visited dependency chains are limited to 64 templates. Lookup rejects path separators and traversal in names.
+`Sword::render` resolves dotted names to `.sword.html` under ordered template roots, defaulting to `resources/views`; see [Configuration](#configuration). Rendering reads each visited source on every call and uses a bounded in-memory artifact cache; there is no persistent template cache. Includes, components, and layouts are loaded when execution reaches them, so an include in an untaken branch is not resolved. Visited cycles return a typed error, and visited dependency chains are limited to 64 templates. Lookup rejects path separators and traversal in names.
 
 The prototype supports experimental `<x-name>` and `<x-name />` components looked up as `components.name`, with quoted literal props, `:prop` expression bindings, a default `slot`, and `<x-slot name="header">` or `<x-slot:header>` named slots. Props and slots are local to the component invocation; the caller’s variables remain visible, and slot bodies evaluate in the caller’s scope before component props are applied. Slot markup is rendered as trusted HTML after interpolation is escaped. Components may declare defaults with `@props(['type' => 'button'])`. Render `{{ attributes }}` or merge defaults with `{{ attributes.merge(['class' => 'base']) }}`; declared props are excluded, caller attributes override defaults, and classes are combined. Attribute names and values are escaped or validated. This initial merge syntax accepts a comma-separated list of `'name' => expression` pairs; commas inside quoted strings or brackets belong to the expression, and a trailing comma is allowed.
 
@@ -40,6 +40,45 @@ The prototype also supports escaped interpolation, Blade comments, `@@`, escaped
 ```
 
 As in Blade, a matching case runs and execution falls through into the following cases until `@break`; `@break(condition)` leaves the switch only when the condition is truthy. The subject is evaluated once and each `@case` is compared with Sword's `==`, so `1` does not match `"1"`; a missing value is an error. `@default` runs when reached, so it must be the last case. Only whitespace may appear between `@switch(...)` and the first `@case`, and that whitespace is not rendered. `@case`, `@default` and a switch-level `@break` must be directly inside the switch, not inside another directive; a `@break` inside a `@foreach` within a case ends that loop. `@continue` inside a switch continues the enclosing loop, whereas PHP and Blade treat `continue` in a switch as `break`; it is an error outside a loop. Without an argument list `@switch` and `@case` are text, and `@default` or `@endswitch` glued to a word and followed by an identifier character or dot (`me@default.org`) stay text.
+
+## Configuration
+
+```rust
+use rust_avel_sword::{Config, Sword};
+
+let config = Config::builder()
+    .root("resources/views")
+    .cache_capacity(256)
+    .build()?;
+let sword = Sword::new(config);
+# Ok::<(), rust_avel_sword::ConfigError>(())
+```
+
+`Config` has private fields and is always valid: it is built by `Config::builder()`, `Config::from_env()` or `Config::default()`, and every path checks its limits. A configuration needs at least one non-empty template root, and the cache capacity is at most 100,000 templates (zero disables the cache). `Config::from_env()` reads `SWORD_VIEWS` (roots separated like `PATH`) and `SWORD_CACHE_CAPACITY` once; call it at startup, never on a request path. Unset variables keep the defaults. To override environment values in code, start from `ConfigBuilder::from_env()?` and call the builder's setters: explicit roots and capacity replace the environment-derived ones. `ConfigBuilder::from_vars` takes any variable source for tests. Invalid values return a typed `ConfigError` that names the variable and never prints its value. `Sword` itself never reads or changes the process environment. The Laravel adapter does not use `Config` yet: it resolves views through Laravel's finder, and its process-wide cache is fixed at 128 templates.
+
+## Tracing
+
+Sword emits `tracing` spans and events at `DEBUG` level and never initializes a subscriber; the host owns filtering and export. Every render opens a `sword.render` span with `view` (the logical template name) and `source` (`string`, `file`, or `laravel`). Events inside it carry only these fields:
+
+| Event message | Fields |
+| --- | --- |
+| `sword render finished` | `bytes`, `elapsed_us` |
+| `sword render failed` | `error` (`invalid_name`, `not_found`, `io`, `syntax`, `render`, `cycle`, `dependency_depth`, or `data`), `elapsed_us` |
+| `sword cache` | `view`, `cache` (`translation` or `root`), `hit` |
+| `sword dependency lookup` | `view`, `found` |
+
+Sword records no render data, template text, file paths, or error messages, and tests check that secrets in data and templates never reach any field.
+
+## Async use
+
+`Sword::render` and `render_source` read files and render on the calling thread. From async code, run them on a blocking thread. `Sword` is `Clone + Send + Sync` and clones share one cache, so move a clone into the task:
+
+```rust
+let sword = sword.clone();
+let html = tokio::task::spawn_blocking(move || sword.render("orders.index", &data)).await??;
+```
+
+Request-scoped state does not follow into the blocking task; pass what the view needs in `data`.
 
 ## In-memory template cache
 

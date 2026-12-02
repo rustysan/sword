@@ -14,7 +14,7 @@ fn main() {
         "form_errors":{"login":{"email":["Login email <not found>."]}},
         "groups":[{"name":"Current","items":["One","Two"]},{"name":"Archived","items":[]}], "__sword_csrf":"benchmark-token"
     });
-    let config = Config { roots: vec![root] };
+    let config = Config::builder().roots(vec![root]).build().unwrap();
     let start = Instant::now();
     for _ in 0..30 {
         black_box(

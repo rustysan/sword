@@ -47,11 +47,14 @@ fn nested_and_errors() {
 #[test]
 fn includes_and_layouts_share_render_scope() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let output = engine
         .render("orders.index", &json!({"orders": ["<one>", "two"]}))
         .unwrap();
@@ -144,11 +147,14 @@ fn validation_message_is_scoped_and_escaped() {
 #[test]
 fn cyclic_dependencies_return_a_cycle_error() {
     use rust_avel_sword::{Config, Error};
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let error = engine.render("cycles.a", &json!({})).unwrap_err();
     assert!(matches!(error, Error::Cycle(ref path) if path == "cycles.a -> cycles.b -> cycles.a"));
 }
@@ -156,11 +162,14 @@ fn cyclic_dependencies_return_a_cycle_error() {
 #[test]
 fn self_closing_components_bind_and_escape_props() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let html = engine.render_source("orders", "@foreach(orders as order)<x-order-row title=\"Recent & new\" :order=\"order\" />@endforeach", &json!({"orders":[{"reference":"<script>"}]})).unwrap();
     assert_eq!(html, "<li title=\"Recent &amp; new\">&lt;script&gt;</li>\n");
 }
@@ -168,11 +177,14 @@ fn self_closing_components_bind_and_escape_props() {
 #[test]
 fn paired_components_render_default_and_named_slots_as_markup() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let source = "<x-layout title=\"Orders\"><b>Before {{ user }}</b><x-slot name=\"header\"><em>{{ user }}</em></x-slot><p>After</p></x-layout>";
     let html = engine
         .render_source("orders", source, &json!({"user":"<Ada>"}))
@@ -186,11 +198,14 @@ fn paired_components_render_default_and_named_slots_as_markup() {
 #[test]
 fn nested_components_inside_named_slots_keep_markup_and_escape_values() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let source = "<x-layout title=\"Orders\"><x-slot name=\"header\"><x-order-row title=\"T\" :order=\"order\" /></x-slot>Body</x-layout>";
     let html = engine
         .render_source("nested", source, &json!({"order":{"reference":"<x>"}}))
@@ -209,11 +224,14 @@ fn nested_components_inside_named_slots_keep_markup_and_escape_values() {
 #[test]
 fn component_declared_defaults_apply_only_when_prop_is_absent() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let template = "<x-notice>One</x-notice><x-notice type=\"warning\">Two</x-notice>";
     let html = engine
         .render_source("page", template, &json!({"type":"caller"}))
@@ -227,11 +245,14 @@ fn component_declared_defaults_apply_only_when_prop_is_absent() {
 #[test]
 fn component_attributes_merge_and_escape() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let html = engine
         .render_source(
             "button",
@@ -272,11 +293,14 @@ fn backend_errors_keep_source_lines_after_multiline_directives() {
 #[test]
 fn errors_in_includes_identify_the_dependency_and_original_line() {
     use rust_avel_sword::{Config, Error};
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let error = engine
         .render_source("parent", "@include('orders.broken')", &json!({}))
         .unwrap_err();
@@ -288,11 +312,14 @@ fn errors_in_includes_identify_the_dependency_and_original_line() {
 #[test]
 fn cycles_are_checked_only_when_dependencies_are_visited() {
     use rust_avel_sword::{Config, Error};
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     assert_eq!(
         engine
             .render("visit.conditional", &json!({"show":false}))
@@ -333,9 +360,7 @@ fn visited_dependencies_are_limited_to_64() {
         )
         .unwrap();
     }
-    let engine = Sword::new(Config {
-        roots: vec![root.clone()],
-    });
+    let engine = Sword::new(Config::builder().roots(vec![root.clone()]).build().unwrap());
     assert_eq!(engine.render("v1", &json!({})).unwrap(), "end");
     let error = engine.render("v0", &json!({})).unwrap_err();
     std::fs::remove_dir_all(root).unwrap();
@@ -345,11 +370,14 @@ fn visited_dependencies_are_limited_to_64() {
 #[test]
 fn repeated_includes_release_the_active_dependency() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let source = "@include('orders.row')@include('orders.row')";
     assert_eq!(
         engine
@@ -393,11 +421,14 @@ fn component_tags_require_a_letter_after_the_prefix() {
 #[test]
 fn components_whose_names_start_with_slot_are_not_slots() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     assert_eq!(
         engine
             .render_source("page", "<x-slotted label=\"Hi\" />", &json!({}))
@@ -409,11 +440,14 @@ fn components_whose_names_start_with_slot_are_not_slots() {
 #[test]
 fn attribute_merge_defaults_may_contain_commas() {
     use rust_avel_sword::Config;
-    let engine = Sword::new(Config {
-        roots: vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
-        ],
-    });
+    let engine = Sword::new(
+        Config::builder()
+            .roots(vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+            ])
+            .build()
+            .unwrap(),
+    );
     let data = json!({"items": ["p, q"], "n": 1});
     let html = engine
         .render_source("page", "<x-commas class=\"c\">T</x-commas>", &data)

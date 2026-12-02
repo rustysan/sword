@@ -6,7 +6,10 @@ mod error;
 mod parser;
 mod source_map;
 pub use cache::CacheStats;
-pub use config::Config;
+pub use config::{
+    CACHE_CAPACITY_ENV, Config, ConfigBuilder, ConfigError, DEFAULT_CACHE_CAPACITY,
+    MAX_CACHE_CAPACITY, VIEWS_ENV,
+};
 pub use error::Error;
 use serde::Serialize;
 
@@ -18,14 +21,13 @@ pub struct Sword {
 }
 impl Sword {
     pub fn new(config: Config) -> Self {
-        Self {
-            config,
-            cache: std::sync::Arc::new(cache::Cache::new(128)),
-        }
+        let cache = std::sync::Arc::new(cache::Cache::new(config.cache_capacity()));
+        Self { config, cache }
     }
-    /// Set the maximum number of cached templates; zero disables caching.
+    /// Set the maximum number of cached templates, capped at [`MAX_CACHE_CAPACITY`];
+    /// zero disables caching.
     pub fn with_cache_capacity(mut self, capacity: usize) -> Self {
-        self.cache = std::sync::Arc::new(cache::Cache::new(capacity));
+        self.cache = std::sync::Arc::new(cache::Cache::new(capacity.min(MAX_CACHE_CAPACITY)));
         self
     }
     /// Return cache counters and the current entry count.
@@ -39,22 +41,40 @@ impl Sword {
         source: &str,
         data: &impl Serialize,
     ) -> Result<String, Error> {
-        backend::render(
+        let span = tracing::debug_span!("sword.render", view = name, source = "string");
+        let _entered = span.enter();
+        let started = std::time::Instant::now();
+        let result = backend::render(
             name,
             source,
             data,
-            &self.config.roots,
+            self.config.roots(),
             None,
             self.cache.clone(),
-        )
+        );
+        record_outcome(&result, started);
+        result
     }
     /// Resolve a dotted view name under configured roots and render it.
+    ///
+    /// This reads template files and renders on the calling thread. From async code, run it
+    /// on a blocking thread, for example with `tokio::task::spawn_blocking`; `Sword` is
+    /// cheap to clone and is `Send + Sync`.
     pub fn render(&self, name: &str, data: &impl Serialize) -> Result<String, Error> {
+        let span = tracing::debug_span!("sword.render", view = name, source = "file");
+        let _entered = span.enter();
+        let started = std::time::Instant::now();
+        let result = self.render_file(name, data);
+        record_outcome(&result, started);
+        result
+    }
+
+    fn render_file(&self, name: &str, data: &impl Serialize) -> Result<String, Error> {
         if !valid_name(name) {
             return Err(Error::InvalidName(name.into()));
         }
         let relative = format!("{}.sword.html", name.replace('.', "/"));
-        for root in &self.config.roots {
+        for root in self.config.roots() {
             let path = root.join(&relative);
             match std::fs::read_to_string(&path) {
                 Ok(source) => {
@@ -62,7 +82,7 @@ impl Sword {
                         name,
                         &source,
                         data,
-                        &self.config.roots,
+                        self.config.roots(),
                         Some(path),
                         self.cache.clone(),
                     );
@@ -73,6 +93,34 @@ impl Sword {
         }
         Err(Error::NotFound(name.into()))
     }
+}
+
+/// Log the outcome with allowlisted fields only: sizes, timing, and an error kind.
+fn record_outcome(result: &Result<String, Error>, started: std::time::Instant) {
+    match result {
+        Ok(html) => record_success(html, started),
+        Err(error) => record_failure(error, started),
+    }
+}
+
+fn elapsed_us(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
+pub(crate) fn record_success(html: &str, started: std::time::Instant) {
+    tracing::debug!(
+        bytes = html.len(),
+        elapsed_us = elapsed_us(started),
+        "sword render finished"
+    );
+}
+
+pub(crate) fn record_failure(error: &Error, started: std::time::Instant) {
+    tracing::debug!(
+        error = error.kind(),
+        elapsed_us = elapsed_us(started),
+        "sword render failed"
+    );
 }
 
 impl Default for Sword {

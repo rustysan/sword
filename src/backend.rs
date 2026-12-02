@@ -278,40 +278,48 @@ pub(crate) fn render_with_loader(
     );
     let loading = Arc::clone(&state);
     let dependency_cache = Arc::clone(&cache);
-    env.set_loader(move |name| match loader(name)? {
-        Some(source) => {
-            match dependency_cache.translation(name, source.path.as_deref(), &source.text) {
-                Ok(translated) => {
-                    if let Ok(mut state) = loading.lock() {
-                        state.maps.insert(
-                            name.to_owned(),
-                            MappedTemplate {
-                                text: translated.text.clone(),
-                                map: translated.map.clone(),
-                                path: source.path,
-                            },
-                        );
+    env.set_loader(move |name| {
+        let loaded = loader(name)?;
+        tracing::debug!(
+            view = name,
+            found = loaded.is_some(),
+            "sword dependency lookup"
+        );
+        match loaded {
+            Some(source) => {
+                match dependency_cache.translation(name, source.path.as_deref(), &source.text) {
+                    Ok(translated) => {
+                        if let Ok(mut state) = loading.lock() {
+                            state.maps.insert(
+                                name.to_owned(),
+                                MappedTemplate {
+                                    text: translated.text.clone(),
+                                    map: translated.map.clone(),
+                                    path: source.path,
+                                },
+                            );
+                        }
+                        Ok(Some(translated.text.clone()))
                     }
-                    Ok(Some(translated.text.clone()))
-                }
-                Err(error) => {
-                    let error = annotate_syntax_path(error, source.path.as_deref());
-                    let message = error.to_string();
-                    if let Ok(mut state) = loading.lock() {
-                        state.failure = Some(error);
+                    Err(error) => {
+                        let error = annotate_syntax_path(error, source.path.as_deref());
+                        let message = error.to_string();
+                        if let Ok(mut state) = loading.lock() {
+                            state.failure = Some(error);
+                        }
+                        Err(minijinja::Error::new(
+                            minijinja::ErrorKind::SyntaxError,
+                            message,
+                        ))
                     }
-                    Err(minijinja::Error::new(
-                        minijinja::ErrorKind::SyntaxError,
-                        message,
-                    ))
                 }
             }
-        }
-        None => {
-            if let Ok(mut state) = loading.lock() {
-                state.failure = Some(Error::NotFound(name.to_owned()));
+            None => {
+                if let Ok(mut state) = loading.lock() {
+                    state.failure = Some(Error::NotFound(name.to_owned()));
+                }
+                Ok(None)
             }
-            Ok(None)
         }
     });
     let fail = |e: minijinja::Error| {

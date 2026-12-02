@@ -23,9 +23,12 @@ impl Views {
         std::fs::write(path, text).unwrap();
     }
     fn sword(&self) -> Sword {
-        Sword::new(Config {
-            roots: vec![self.0.clone()],
-        })
+        Sword::new(
+            Config::builder()
+                .roots(vec![self.0.clone()])
+                .build()
+                .unwrap(),
+        )
     }
 }
 impl Drop for Views {
@@ -175,9 +178,12 @@ fn lookup_precedence_changes_invalidate_cached_identity() {
     let high = Views::new();
     let low = Views::new();
     low.write("page", "low");
-    let sword = Sword::new(Config {
-        roots: vec![high.0.clone(), low.0.clone()],
-    });
+    let sword = Sword::new(
+        Config::builder()
+            .roots(vec![high.0.clone(), low.0.clone()])
+            .build()
+            .unwrap(),
+    );
     assert_eq!(sword.render("page", &json!({})).unwrap(), "low");
     high.write("page", "high");
     assert_eq!(sword.render("page", &json!({})).unwrap(), "high");

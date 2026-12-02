@@ -18,7 +18,9 @@ minijinja = { version = "2", features = ["loader", "stacker", "preserve_order", 
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
+tracing-subscriber.workspace = true

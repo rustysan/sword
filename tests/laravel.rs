@@ -323,3 +323,71 @@ async fn normal_view_reuses_cache_and_reloads_nested_edits() {
     .await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn adapter_renders_emit_a_span_without_request_data() {
+    use std::sync::{Arc, Mutex};
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::{Layer, layer::SubscriberExt};
+
+    struct Spans(Arc<Mutex<Vec<String>>>);
+    struct Collect<'a>(&'a mut Vec<String>);
+    impl Visit for Collect<'_> {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0.push(format!("{}={value:?}", field.name()));
+        }
+    }
+    impl<S: tracing::Subscriber> Layer<S> for Spans {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _: &tracing::span::Id,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut fields = Vec::new();
+            attrs.record(&mut Collect(&mut fields));
+            self.0.lock().unwrap().push(format!(
+                "{} {}",
+                attrs.metadata().name(),
+                fields.join(" ")
+            ));
+        }
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut fields = Vec::new();
+            event.record(&mut Collect(&mut fields));
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("event {}", fields.join(" ")));
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Spans(seen.clone()));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider);
+        })
+        .create();
+    // Process-wide: the Laravel application scope may render on another thread. This is the
+    // only test in this binary that installs a subscriber.
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+    app.scope(async || {
+        let _html = view("shared", data! { name => "REQUEST-SECRET" })
+            .render()
+            .unwrap();
+    })
+    .await;
+    let seen = seen.lock().unwrap().join("\n");
+    assert!(seen.contains("sword.render"), "{seen}");
+    assert!(seen.contains("source=\"laravel\""), "{seen}");
+    assert!(seen.contains("view=\"shared\""), "{seen}");
+    assert!(seen.contains("bytes="), "{seen}");
+    assert!(!seen.contains("REQUEST-SECRET"), "{seen}");
+}

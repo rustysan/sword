@@ -45,6 +45,9 @@ impl Engine for SwordEngine {
         }
         let finder = template.finder().clone();
         let cache = cache();
+        let span = tracing::debug_span!("sword.render", view = template.name(), source = "laravel");
+        let _entered = span.enter();
+        let started = std::time::Instant::now();
         let rendered = crate::backend::render_with_loader(
             template.name(),
             &source,
@@ -68,6 +71,8 @@ impl Engine for SwordEngine {
                     })
             },
         )
+        .inspect(|html| crate::record_success(html, started))
+        .inspect_err(|error| crate::record_failure(error, started))
         .map_err(|error| {
             let (failed_name, line) = match &error {
                 crate::Error::Syntax { template, line, .. }

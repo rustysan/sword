@@ -71,9 +71,21 @@ impl Cache {
                 let result = Arc::clone(&entry.translated);
                 inner.entries.push_back(entry);
                 inner.stats.translation_hits += 1;
+                tracing::debug!(
+                    view = name,
+                    cache = "translation",
+                    hit = true,
+                    "sword cache"
+                );
                 return Ok(result);
             }
         }
+        tracing::debug!(
+            view = name,
+            cache = "translation",
+            hit = false,
+            "sword cache"
+        );
         let translated = Arc::new(parser::translate(name, source)?);
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         inner.stats.translations += 1;
@@ -113,6 +125,12 @@ impl Cache {
         if env.is_some() {
             inner.stats.compiled_root_hits += 1;
         }
+        tracing::debug!(
+            view = name,
+            cache = "root",
+            hit = env.is_some(),
+            "sword cache"
+        );
         env
     }
 

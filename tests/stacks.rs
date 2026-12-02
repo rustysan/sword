@@ -3,9 +3,14 @@ use serde_json::json;
 use std::path::PathBuf;
 
 fn engine() -> Sword {
-    Sword::new(Config {
-        roots: vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blade/sword")],
-    })
+    Sword::new(
+        Config::builder()
+            .roots(vec![
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blade/sword"),
+            ])
+            .build()
+            .unwrap(),
+    )
 }
 
 #[test]

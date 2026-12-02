@@ -38,3 +38,20 @@ pub enum Error {
     #[error("could not serialize view data: {0}")]
     Data(#[from] serde_json::Error),
 }
+
+impl Error {
+    /// A short, data-free label for logs and metrics. It never contains template text,
+    /// paths, or request data.
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Error::InvalidName(_) => "invalid_name",
+            Error::NotFound(_) => "not_found",
+            Error::Io { .. } => "io",
+            Error::Syntax { .. } => "syntax",
+            Error::Render { .. } | Error::RenderUnlocated { .. } => "render",
+            Error::Cycle(_) => "cycle",
+            Error::DependencyDepth(_) => "dependency_depth",
+            Error::Number(_) | Error::Data(_) => "data",
+        }
+    }
+}
