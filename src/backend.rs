@@ -52,6 +52,9 @@ pub(crate) fn render_with_loader(
         active: Vec<Frame>,
         failure: Option<Error>,
         maps: std::collections::HashMap<String, MappedTemplate>,
+        stacks: std::collections::HashMap<String, Vec<(usize, String)>>,
+        sections: std::collections::HashMap<String, String>,
+        once: std::collections::HashSet<(String, usize)>,
     }
     let translated = parser::translate(name, source)
         .map_err(|error| annotate_syntax_path(error, root_path.as_deref()))?;
@@ -71,6 +74,9 @@ pub(crate) fn render_with_loader(
         }],
         failure: None,
         maps,
+        stacks: Default::default(),
+        sections: Default::default(),
+        once: Default::default(),
     }));
     let mut env = Environment::new();
     env.set_auto_escape_callback(|_| AutoEscape::Html);
@@ -87,6 +93,112 @@ pub(crate) fn render_with_loader(
     env.add_global(
         "form_errors",
         Value::from_iter(std::iter::empty::<(String, Value)>()),
+    );
+    let setting_section = Arc::clone(&state);
+    env.add_function(
+        "__sword_section",
+        move |name: String, content: String| -> Result<String, minijinja::Error> {
+            let mut state = setting_section.lock().map_err(|_| {
+                minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    "template state unavailable",
+                )
+            })?;
+            state.sections.entry(name).or_insert(content);
+            Ok(String::new())
+        },
+    );
+    let yielding_section = Arc::clone(&state);
+    env.add_function(
+        "__sword_yield",
+        move |name: String| -> Result<Value, minijinja::Error> {
+            let state = yielding_section.lock().map_err(|_| {
+                minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    "template state unavailable",
+                )
+            })?;
+            Ok(Value::from_safe_string(
+                state.sections.get(&name).cloned().unwrap_or_default(),
+            ))
+        },
+    );
+    let pushing = Arc::clone(&state);
+    env.add_function(
+        "__sword_push",
+        move |current: &minijinja::State<'_, '_>,
+              name: String,
+              content: String|
+              -> Result<String, minijinja::Error> {
+            let mut state = pushing.lock().map_err(|_| {
+                minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    "template state unavailable",
+                )
+            })?;
+            let mut depth = 1;
+            let mut index = state
+                .active
+                .iter()
+                .rposition(|frame| frame.name == current.name());
+            while let Some(at) = index {
+                let Some((caller, _, _)) = state.active[at].caller.as_ref() else {
+                    break;
+                };
+                index = state.active[..at]
+                    .iter()
+                    .rposition(|frame| &frame.name == caller);
+                if index.is_some() {
+                    depth += 1;
+                }
+            }
+            let groups = state.stacks.entry(name).or_default();
+            if let Some((_, existing)) = groups.iter_mut().find(|(level, _)| *level == depth) {
+                existing.push_str(&content);
+            } else {
+                groups.push((depth, content));
+            }
+            Ok(String::new())
+        },
+    );
+    let stacking = Arc::clone(&state);
+    env.add_function(
+        "__sword_stack",
+        move |name: String| -> Result<Value, minijinja::Error> {
+            let state = stacking.lock().map_err(|_| {
+                minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    "template state unavailable",
+                )
+            })?;
+            Ok(Value::from_safe_string(
+                state
+                    .stacks
+                    .get(&name)
+                    .map(|groups| {
+                        groups
+                            .iter()
+                            .map(|(_, content)| content.as_str())
+                            .collect::<String>()
+                    })
+                    .unwrap_or_default(),
+            ))
+        },
+    );
+    let once = Arc::clone(&state);
+    env.add_function(
+        "__sword_once",
+        move |current: &minijinja::State<'_, '_>,
+              offset: usize|
+              -> Result<bool, minijinja::Error> {
+            let mut state = once.lock().map_err(|_| {
+                minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    "template state unavailable",
+                )
+            })?;
+            Ok(state.once.insert((current.name().to_owned(), offset)))
+        },
     );
     let entering = Arc::clone(&state);
     env.add_function(

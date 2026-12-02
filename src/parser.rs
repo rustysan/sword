@@ -471,6 +471,8 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
     let mut map = crate::source_map::SourceMap::new(source);
     let mut out = String::new();
     let mut stack: Vec<(&str, bool)> = Vec::new();
+    let mut pushes: Vec<(String, usize)> = Vec::new();
+    let mut sections: Vec<(String, usize)> = Vec::new();
     let mut components: Vec<(String, bool, String, usize, usize)> = Vec::new();
     let mut i = 0;
     while i < source.len() {
@@ -720,7 +722,7 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                         "<input type=\"hidden\" name=\"_method\" value=\"{{{{ {arg} }}}}\">"
                     ));
                 }
-                "include" | "extends" | "section" | "yield" => {
+                "push" | "stack" | "include" | "extends" | "section" | "yield" => {
                     let (arg, next) = argument(name, source, end)?;
                     end = next;
                     let literal = arg.trim();
@@ -742,6 +744,12 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                         return Err(error(name, source, i, "invalid template or section name"));
                     }
                     match dir {
+                        "push" => {
+                            stack.push(("push", false));
+                            pushes.push((value.to_owned(), i));
+                            out.push_str(&format!("{{% set __sword_push_{i} %}}"));
+                        }
+                        "stack" => out.push_str(&format!("{{{{ __sword_stack(\"{value}\") }}}}")),
                         "include" | "extends" => {
                             let (line, column) = line_column(source, i);
                             if dir == "include" { out.push_str(&include(value, line, column)); }
@@ -749,16 +757,34 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                         }
                         "section" => {
                             stack.push(("section", false));
-                            out.push_str(&format!("{{% block {value} %}}"));
+                            sections.push((value.to_owned(), i));
+                            out.push_str(&format!("{{% set __sword_section_{i} %}}"));
                         }
-                        _ => out.push_str(&format!("{{% block {value} %}}{{% endblock %}}")),
+                        _ => out.push_str(&format!("{{{{ __sword_yield(\"{value}\") }}}}")),
                     }
+                }
+                "endpush" => {
+                    if !matches!(stack.pop(), Some(("push", _))) { return Err(error(name, source, i, "unexpected @endpush")); }
+                    let (value, id) = pushes.pop().expect("push stack matches directives");
+                    out.push_str(&format!("{{% endset %}}{{% set __sword_result_{id} = __sword_push(\"{value}\", __sword_push_{id}) %}}"));
+                }
+                "once" => {
+                    if source[end..].trim_start().starts_with('(') {
+                        return Err(error(name, source, i, "@once arguments are not supported"));
+                    }
+                    stack.push(("once", false));
+                    out.push_str(&format!("{{% if __sword_once({i}) %}}"));
+                }
+                "endonce" => {
+                    if !matches!(stack.pop(), Some(("once", _))) { return Err(error(name, source, i, "unexpected @endonce")); }
+                    out.push_str("{% endif %}");
                 }
                 "endsection" => {
                     if !matches!(stack.pop(), Some(("section", _))) {
                         return Err(error(name, source, i, "unexpected @endsection"));
                     }
-                    out.push_str("{% endblock %}");
+                    let (section, id) = sections.pop().expect("section stack matches directives");
+                    out.push_str(&format!("{{% endset %}}{{% set __sword_section_result_{id} = __sword_section(\"{section}\", __sword_section_{id}) %}}"));
                 }
                 "else" | "empty" => {
                     let expected = if dir == "else" { "if" } else { "forelse" };

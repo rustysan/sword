@@ -40,6 +40,10 @@ $container->instance('blade.compiler', $compiler);
 $container->instance('files', $files);
 
 $cases = [
+    'stacks-depth' => [],
+    'stacks-page' => ['name' => '<Ada>', 'show' => false],
+    'stacks-order' => [],
+    'stacks-nested' => [],
     'loops' => ['groups' => [['a', 'b'], []]],
     'bags' => ['errors' => (new \Illuminate\Support\ViewErrorBag())->put('default', new \Illuminate\Support\MessageBag(['email' => ['<register>']]))->put('login', new \Illuminate\Support\MessageBag(['email' => ['<login>']]))],
     'page' => ['customer' => '<Ada>', 'title' => 'Caller title', 'level' => 'urgent'],
