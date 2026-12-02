@@ -551,7 +551,10 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
             map.record(input_start, i, &out, output_start);
             continue;
         }
-        if let Some(closing) = rest.strip_prefix("</x-") {
+        if let Some(closing) = rest
+            .strip_prefix("</x-")
+            .filter(|tail| tail.starts_with(|c: char| c.is_ascii_alphabetic()))
+        {
             let end = closing
                 .find('>')
                 .ok_or_else(|| error(name, source, i, "unclosed component closing tag"))?;
@@ -570,7 +573,11 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
             map.record(input_start, i, &out, output_start);
             continue;
         }
-        if rest.starts_with("<x-") {
+        // Component names start with a letter, so text such as `a<x-1` stays literal.
+        if rest
+            .strip_prefix("<x-")
+            .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_alphabetic()))
+        {
             let (compiled, component, end, close) = component_tag(name, source, i)?;
             if let Some(close) = close {
                 components.push((component, false, close, i, end));
@@ -672,7 +679,9 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
                                 },
                                 false,
                             ));
-                            out.push_str(&format!("{{% for {} in {} %}}", var.trim(), iter.trim()));
+                            // Sword's own loop metadata lets `loop.index` outside a loop keep
+                            // meaning caller data. Bracket lookups avoid the field rewrite.
+                            out.push_str(&format!("{{% for {} in {} %}}{{% set __sword_loop = {{\"index\": loop[\"index0\"], \"iteration\": loop[\"index\"]}} %}}", var.trim(), iter.trim()));
                         }
                     }
                 }

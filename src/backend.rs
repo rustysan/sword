@@ -342,15 +342,10 @@ pub(crate) fn render_with_loader(
         }
     };
     let mut data = serde_json::to_value(data)?;
+    // Reserved names belong to the translated template and its helpers; caller data
+    // must not shadow them. `__sword_csrf` is the one reserved value supplied as data.
     if let Some(map) = data.as_object_mut() {
-        for key in [
-            "__sword_enter",
-            "__sword_exit",
-            "__sword_render_attributes",
-            "__sword_require",
-        ] {
-            map.remove(key);
-        }
+        map.retain(|key, _| key == "__sword_csrf" || !key.starts_with("__sword_"));
     }
     let data = to_value(data)?;
     env.get_template(name)

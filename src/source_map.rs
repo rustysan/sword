@@ -61,9 +61,17 @@ impl SourceMap {
                 quote = Some(c);
             } else if tag {
                 let mut replaced = false;
+                // Inside a Sword loop (including includes it reaches) use its metadata;
+                // elsewhere `loop` is ordinary caller data.
                 for (from, to) in [
-                    ("loop.iteration", "loop.index"),
-                    ("loop.index", "loop.index0"),
+                    (
+                        "loop.iteration",
+                        "(__sword_loop if __sword_loop is defined else loop).iteration",
+                    ),
+                    (
+                        "loop.index",
+                        "(__sword_loop if __sword_loop is defined else loop).index",
+                    ),
                 ] {
                     let before = text[..i].chars().next_back();
                     let after = tail.strip_prefix(from).and_then(|s| s.chars().next());

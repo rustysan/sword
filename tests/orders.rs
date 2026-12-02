@@ -247,12 +247,16 @@ fn component_attributes_merge_and_escape() {
 
 #[test]
 fn invalid_attribute_names_are_not_rendered_as_trusted_markup() {
-    let result = Sword::default().render_source(
-        "unsafe",
-        "{{ attributes }}",
-        &json!({"__sword_attrs":{"onload=\"x\"":"value"},"__sword_declared":[]}),
-    );
-    assert!(result.is_err());
+    // Reserved component state cannot be supplied as data, so an injected attribute
+    // map never reaches trusted attribute rendering.
+    let result = Sword::default()
+        .render_source(
+            "unsafe",
+            "{{ attributes }}",
+            &json!({"__sword_attrs":{"onload=\"x\"":"value"},"__sword_declared":[]}),
+        )
+        .unwrap();
+    assert!(!result.contains("onload"), "{result}");
 }
 
 #[test]
@@ -352,5 +356,36 @@ fn repeated_includes_release_the_active_dependency() {
             .render_source("parent", source, &json!({"order":"<x>"}))
             .unwrap(),
         "<li>&lt;x&gt;</li>\n<li>&lt;x&gt;</li>\n"
+    );
+}
+
+#[test]
+fn reserved_data_keys_do_not_shadow_template_helpers() {
+    let data = json!({
+        "__sword_stack": "x",
+        "__sword_yield": 1,
+        "__sword_push": "x",
+        "__sword_section": "x",
+        "__sword_once": "x",
+        "__sword_loop": {"index": 7},
+        "items": ["a"]
+    });
+    let source = "@once@push('s')P@endpush@endonce@section('t')T@endsection@stack('s')@yield('t')@foreach(items as item){{ loop.index }}@endforeach";
+    assert_eq!(
+        Sword::default()
+            .render_source("reserved", source, &data)
+            .unwrap(),
+        "PT0"
+    );
+}
+
+#[test]
+fn component_tags_require_a_letter_after_the_prefix() {
+    let source = "<script>if (a<x-1 && b</x-2) {}</script>";
+    assert_eq!(
+        Sword::default()
+            .render_source("script", source, &json!({}))
+            .unwrap(),
+        source
     );
 }
