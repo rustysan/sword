@@ -406,7 +406,9 @@ fn attribute_expression(
             )
         })?;
     let mut pairs = Vec::new();
-    for item in body.split(',') {
+    let items =
+        split_list(body).ok_or_else(|| error(name, source, pos, "malformed attribute list"))?;
+    for item in items {
         let item = item.trim();
         if item.is_empty() {
             continue;
@@ -439,14 +441,18 @@ fn attribute_expression(
     )))
 }
 
-/// Split a bracket-free list at top-level commas, ignoring commas in quotes or brackets.
+/// Split a list at top-level commas, ignoring commas in quotes or brackets.
 fn split_list(list: &str) -> Option<Vec<&str>> {
     let mut items = Vec::new();
-    let (mut start, mut depth, mut quote) = (0, 0usize, None);
+    let (mut start, mut depth, mut quote, mut escaped) = (0, 0usize, None, false);
     for (i, c) in list.char_indices() {
         match quote {
             Some(q) => {
-                if c == q {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == q {
                     quote = None;
                 }
             }

@@ -405,3 +405,42 @@ fn components_whose_names_start_with_slot_are_not_slots() {
         "<em>Hi</em>"
     );
 }
+
+#[test]
+fn attribute_merge_defaults_may_contain_commas() {
+    use rust_avel_sword::Config;
+    let engine = Sword::new(Config {
+        roots: vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views"),
+        ],
+    });
+    let data = json!({"items": ["p, q"], "n": 1});
+    let html = engine
+        .render_source("page", "<x-commas class=\"c\">T</x-commas>", &data)
+        .unwrap();
+    assert_eq!(
+        html.trim(),
+        "<p class=\"a, b c\" title=\"x, &quot;y&quot;, z\" data-list=\"p, q\" data-n=\"2\">T</p>"
+    );
+}
+
+#[test]
+fn malformed_attribute_merge_lists_are_syntax_errors() {
+    use rust_avel_sword::{Config, Error};
+    let engine = Sword::new(Config::default());
+    for source in [
+        "{{ attributes.merge(['class' => 'a', 'b']) }}",
+        "{{ attributes.merge([class => 'a']) }}",
+        "{{ attributes.merge(['bad name' => 'a']) }}",
+        "{{ attributes.merge(['class' => f(x)]) }}",
+        "{{ attributes.merge('class') }}",
+    ] {
+        assert!(
+            matches!(
+                engine.render_source("bad", source, &json!({})),
+                Err(Error::Syntax { .. })
+            ),
+            "{source}"
+        );
+    }
+}
