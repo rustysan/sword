@@ -17,11 +17,11 @@
 //! None are on by default.
 //!
 //! - `laravel`: the `laravel` module with `SwordServiceProvider`, which registers Sword as a
-//!   view engine for Laravel Rust (`>=0.1.0, <0.1.5`; needs Rust 1.99).
+//!   view engine for Laravel Rust (`>=0.1.0, <0.1.5`).
 //! - `dump`: the development-only `@dump` directive. It also needs [`Config::dump`] and a
 //!   `local` or `testing` environment, so enabling the feature alone renders nothing.
 //!
-//! The minimum supported Rust version is 1.95 without the `laravel` feature.
+//! The minimum supported Rust version is 1.99, as for Laravel Rust.
 #![deny(missing_docs)]
 mod auth;
 mod backend;

@@ -557,9 +557,9 @@ pub(crate) fn render_with_loader(
     let data = top_level_value(data, trusted)?;
     let page = env
         .get_template(name)
-        .map_err(&fail)?
+        .map_err(fail)?
         .render(data)
-        .map_err(&fail)?;
+        .map_err(fail)?;
     let Some(wanted) = fragment else {
         return Ok(page);
     };

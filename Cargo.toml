@@ -14,8 +14,11 @@ exclude = [
     "tests/fixtures/blade/vendor/",
     "tests/fixtures/blade/cache/",
     "AGENTS.md",
+    ".editorconfig",
+    ".gitattributes",
+    "rust-toolchain.toml",
 ]
-rust-version = "1.95"
+rust-version = "1.99"
 
 [features]
 default = []
