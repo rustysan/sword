@@ -1,3 +1,4 @@
+//! Tests for laravel.
 #![cfg(feature = "laravel")]
 use laravel::{
     Application,

@@ -1,3 +1,4 @@
+//! Tests for config.
 use rust_avel_sword::{
     CACHE_CAPACITY_ENV, Config, ConfigBuilder, ConfigError, MAX_CACHE_CAPACITY, Sword, VIEWS_ENV,
 };

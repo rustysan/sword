@@ -1,3 +1,4 @@
+//! Tests for blade compat.
 use rust_avel_sword::{Config, Sword};
 use serde_json::{Value, json};
 use std::path::PathBuf;

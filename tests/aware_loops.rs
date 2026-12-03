@@ -1,3 +1,4 @@
+//! Tests for aware loops.
 use rust_avel_sword::{Config, Sword};
 use serde_json::json;
 use std::path::PathBuf;

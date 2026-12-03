@@ -1,3 +1,5 @@
+//! A rough timing of cold and cached renders. Pass the showcase `resources/views` path:
+//! `cargo run --release --example cache_bench -- path/to/resources/views`.
 use rust_avel_sword::{Config, Sword};
 use serde_json::json;
 use std::{hint::black_box, path::PathBuf, time::Instant};

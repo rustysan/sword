@@ -1,3 +1,4 @@
+//! Tests for auth.
 use rust_avel_sword::{AuthContext, Error, Sword};
 use serde_json::json;
 

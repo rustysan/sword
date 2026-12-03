@@ -1,3 +1,4 @@
+//! Tests for sections.
 use rust_avel_sword::Sword;
 use serde_json::json;
 

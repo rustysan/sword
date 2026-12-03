@@ -1,3 +1,4 @@
+//! Tests for loop bags.
 use rust_avel_sword::Sword;
 use serde_json::json;
 

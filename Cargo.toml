@@ -14,6 +14,7 @@ exclude = [
     "tests/fixtures/blade/vendor/",
     "tests/fixtures/blade/cache/",
     "AGENTS.md",
+    ".github/",
     ".editorconfig",
     ".gitattributes",
     "rust-toolchain.toml",
@@ -38,3 +39,12 @@ laravel = { package = "laravel-rust", version = ">=0.1.0, <0.1.5", default-featu
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
 tracing-subscriber.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+
+[profile.release]
+lto = "thin"
+strip = true
