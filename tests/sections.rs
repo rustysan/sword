@@ -32,7 +32,7 @@ fn inline_sections_escape_their_content() {
 }
 
 #[test]
-fn append_and_overwrite_follow_blade_order() {
+fn append_and_overwrite_follow_definition_order() {
     // Later definitions play the layout's part: append goes after, overwrite replaces.
     assert_eq!(
         render("@section('a')1@endsection @section('a')2 @append @yield('a')").unwrap(),

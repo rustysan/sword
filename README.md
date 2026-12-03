@@ -1,6 +1,6 @@
 # rust-avel-sword
 
-Blade-inspired HTML templates for Rust. Templates are `.sword.html` files that Sword translates to MiniJinja, which it uses privately, and renders against `serde` data. It is not a full Blade port; [BLADE_FEATURE_CHECKLIST.md](https://github.com/rust-avel/sword/blob/main/BLADE_FEATURE_CHECKLIST.md) lists what is covered, and the guides say where behavior differs from Blade.
+Blade-inspired HTML templates for Rust. Templates are `.sword.html` files that Sword translates to MiniJinja, which it uses privately, and renders against `serde` data.
 
 ## Installation
 
@@ -16,7 +16,7 @@ Features, none of them on by default:
 - `laravel`: `rust_avel_sword::laravel::SwordServiceProvider` for Laravel Rust `>=0.1.0, <0.1.5`.
 - `dump`: development-only `@dump`. It also needs `Config::dump(true)` and a `local` or `testing` environment.
 
-Requires Rust 1.99+, the same as Laravel Rust. Tested against Laravel PHP 12.75.0 for Blade parity and Laravel Rust 0.1.0 and 0.1.4. See [installation and setup](https://github.com/rust-avel/sword/blob/main/docs/installation-and-setup.md).
+Requires Rust 1.99+, the same as Laravel Rust. Tested against Laravel Rust 0.1.0 and 0.1.4. See [installation and setup](https://github.com/rust-avel/sword/blob/main/docs/installation-and-setup.md).
 
 ## Usage
 
@@ -45,7 +45,7 @@ assert_eq!(html, "Hello &lt;Ada&gt;");
 - [Validation bags and loops](https://github.com/rust-avel/sword/blob/main/docs/validation-and-loops.md)
 - [Diagnostics](https://github.com/rust-avel/sword/blob/main/docs/diagnostics.md)
 - [Expression contract](https://github.com/rust-avel/sword/blob/main/docs/expressions.md)
-- [Laravel adapter and Blade parity](https://github.com/rust-avel/sword/blob/main/docs/laravel.md)
+- [Laravel adapter](https://github.com/rust-avel/sword/blob/main/docs/laravel.md)
 
 ## Testing
 

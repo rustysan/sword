@@ -3,7 +3,7 @@ title: Authentication and authorization
 weight: 7
 ---
 
-`@auth`, `@guest`, `@can`, `@cannot` and `@canany`, with `@elseauth`, `@elseguest`, `@elsecan`, `@elsecannot`, `@elsecanany` and the matching `@end...` closers, follow Blade's shapes:
+`@auth`, `@guest`, `@can`, `@cannot` and `@canany`, with `@elseauth`, `@elseguest`, `@elsecan`, `@elsecannot`, `@elsecanany` and the matching `@end...` closers, take these shapes:
 
 ```html
 @auth('admin') Welcome back @elseauth Hello @else <a href="/login">Log in</a> @endauth

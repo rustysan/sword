@@ -250,7 +250,7 @@ fn with_bindings(pairs: &[(String, String)]) -> (String, &'static str) {
         [(key, value)] => (format!("{{% with {key} = ({value}) %}}"), "{% endwith %}"),
         _ => {
             // `with` binds left to right, so evaluate every value first, in the including
-            // scope, and only then bind the names. This matches Blade.
+            // scope, and only then bind the names.
             let temps = pairs
                 .iter()
                 .enumerate()
@@ -793,7 +793,7 @@ fn split_list(list: &str) -> Option<Vec<&str>> {
 ///
 /// Each item is a quoted literal, optionally followed by `=> condition`; an item is kept
 /// when it has no condition or its condition is truthy. Styles end with `;` and are
-/// separated by a space, matching Blade.
+/// separated by a space.
 fn css_attribute(
     name: &str,
     source: &str,
@@ -1424,7 +1424,7 @@ impl<'a> Translator<'a> {
                 }
             }
             "else" | "empty" => {
-                // Blade lets `@else` follow `@if`, `@isset`, `@empty(...)` and `@unless`.
+                // `@else` may follow `@if`, `@isset`, `@empty(...)` and `@unless`.
                 let allowed: &[&str] = if dir == "else" {
                     BRANCHING
                 } else {
@@ -2129,7 +2129,7 @@ impl<'a> Translator<'a> {
         Ok(end)
     }
 
-    /// Sections follow Blade: each definition replaces the `@parent` marker left by an
+    /// Each definition replaces the `@parent` marker left by an
     /// earlier one, so a child's section wraps the layout's default.
     fn sections(&mut self, d: Directive) -> Result<usize, Error> {
         let (name, source) = (self.name, self.source);
@@ -2318,8 +2318,7 @@ impl<'a> Translator<'a> {
     /// Stacks: `@push`, `@prepend`, their `Once` forms, `@stack` and `@once`.
     ///
     /// A once key is a quoted literal shared by every template in the render; without
-    /// one the block is keyed by its position in its own template, like Blade's
-    /// compile-time id.
+    /// one the block is keyed by its position in its own template.
     fn stacks(&mut self, d: Directive) -> Result<usize, Error> {
         let (name, source) = (self.name, self.source);
         let (dir, i, mut end) = (d.name, d.start, d.end);

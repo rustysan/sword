@@ -120,7 +120,7 @@ fn malformed_aware_directives_are_rejected() {
 }
 
 #[test]
-fn loop_metadata_covers_blade_fields() {
+fn loop_metadata_covers_every_field() {
     let source = "@foreach(items as item){{ loop.index }}{{ loop.iteration }}/{{ loop.remaining }}/{{ loop.count }}/{{ loop.first }}{{ loop.last }}/{{ loop.even }}{{ loop.odd }}/{{ loop.depth }};@endforeach";
     assert_eq!(
         render(source, json!({"items": ["a", "b", "c"]})).unwrap(),

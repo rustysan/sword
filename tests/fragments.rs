@@ -85,7 +85,7 @@ fn a_fragment_inside_a_layout_section_is_reachable_through_a_file_view() {
         rust_avel_sword::Config::builder()
             .roots(vec![
                 std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/fixtures/blade/sword"),
+                    .join("tests/fixtures/templates"),
             ])
             .build()
             .unwrap(),

@@ -1,1 +1,0 @@
-@aware(['color' => 'gray', 'size', 'showAll' => 'no'])<li class="{{ $color }}" size="{{ $size ?? 'none' }}" all="{{ $showAll }}">{{ $slot }}</li>

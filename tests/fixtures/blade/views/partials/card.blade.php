@@ -1,1 +1,0 @@
-[card {{ $title }}|@isset($extra){{ $extra }}@else-@endisset]

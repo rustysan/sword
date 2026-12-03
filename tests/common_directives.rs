@@ -83,7 +83,7 @@ fn conditional_loop_control_uses_nearest_loop() {
 fn named_slot_shorthand_renders_and_validates_closing_name() {
     use rust_avel_sword::Config;
     let root =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blade/sword");
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/templates");
     let sword = Sword::new(Config::builder().roots(vec![root]).build().unwrap());
     let source = "<x-panel><x-slot:header>Hi {{ name }}</x-slot:header>Body</x-panel>";
     let result = sword.render_source("page", source, &json!({"name":"<Ada>"}));

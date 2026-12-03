@@ -278,7 +278,7 @@ pub(crate) fn render_with_loader(
             Ok(match state.sections.get(&name) {
                 // An unresolved `@parent` has nothing above it to show.
                 Some(content) => Value::from_safe_string(content.replace(&marker, "")),
-                // The default is escaped when it is printed, like Blade's `e($default)`.
+                // The default is escaped when it is printed.
                 None => default.unwrap_or_else(|| Value::from("")),
             })
         },
@@ -306,7 +306,7 @@ pub(crate) fn render_with_loader(
                 .is_some_and(|content| !content.replace(&marker, "").trim().is_empty()))
         },
     );
-    // Blade groups stack content by render depth: a view nested deeper pushes into its
+    // Stack content is grouped by render depth: a view nested deeper pushes into its
     // own group, and groups print in the order they were first used.
     fn render_depth(state: &Runtime, current: &str) -> usize {
         let mut depth = 1;
@@ -379,7 +379,7 @@ pub(crate) fn render_with_loader(
             let pushed = state.stacks.get(&name);
             let prepended = state.prepends.get(&name);
             if pushed.is_none() && prepended.is_none() {
-                // The default is template text written by the author, printed raw as in Blade.
+                // The default is template text written by the author, printed raw.
                 return Ok(Value::from_safe_string(default.unwrap_or_default()));
             }
             // Prepended groups print newest first, then the pushed groups in order.
@@ -779,7 +779,7 @@ fn aware_get(chain: Value, key: String) -> Result<Value, minijinja::Error> {
     Ok(Value::UNDEFINED)
 }
 
-/// Blade's `$loop` for one iteration: zero-based `index`, one-based `iteration`,
+/// The `loop` value for one iteration: zero-based `index`, one-based `iteration`,
 /// `remaining`, `count`, `first`, `last`, `even`, `odd`, `depth` and `parent`.
 #[derive(Debug)]
 struct LoopMeta {

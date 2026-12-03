@@ -8,11 +8,9 @@ license.workspace = true
 repository = "https://github.com/rust-avel/sword"
 readme = "README.md"
 documentation = "https://docs.rs/rust-avel-sword"
-keywords = ["template", "blade", "laravel", "html", "minijinja"]
+keywords = ["template", "laravel", "html", "minijinja", "views"]
 categories = ["template-engine", "web-programming"]
 exclude = [
-    "tests/fixtures/blade/vendor/",
-    "tests/fixtures/blade/cache/",
     "AGENTS.md",
     ".github/",
     ".editorconfig",
