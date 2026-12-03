@@ -76,6 +76,34 @@ impl ServiceProvider for SwordServiceProvider {
     }
 }
 
+/// The environment, session and context of the request being rendered.
+struct LaravelHost {
+    environment: String,
+    session: Option<laravel::session::Session>,
+}
+
+impl crate::host::Host for LaravelHost {
+    fn environment(&self) -> &str {
+        &self.environment
+    }
+
+    fn session(&self, key: &str) -> Result<Option<serde_json::Value>, String> {
+        self.session
+            .as_ref()
+            .map(|session| session.get::<serde_json::Value>(key))
+            .ok_or_else(|| {
+                "this route has no session; routes in the `web` group start one".to_owned()
+            })
+    }
+
+    fn context(&self, key: &str) -> Result<Option<serde_json::Value>, String> {
+        if laravel::context::Context::current().is_none() {
+            return Err("no context is available outside the application".to_owned());
+        }
+        Ok(laravel::context::get::<serde_json::Value>(key))
+    }
+}
+
 struct SwordEngine {
     cache: std::sync::Arc<crate::cache::Cache>,
 }
@@ -112,6 +140,10 @@ impl Engine for SwordEngine {
             root_path: Some(template.path().to_path_buf()),
             trusted: &trusted,
             fragment: template.block(),
+            host: std::sync::Arc::new(LaravelHost {
+                environment: template.config().app.env.as_str().to_owned(),
+                session: template.session().cloned(),
+            }),
         };
         let rendered = crate::backend::render_with_loader(job, &data, cache, move |name| {
             let file = match finder.find_with(name, &["sword.html"]) {

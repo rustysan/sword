@@ -29,8 +29,8 @@ Sword expressions use `name` and `user.email`, not PHP's `$name` and `$user->ema
 - [x] **Supported (data-driven):** `@can` / `@elsecan` / `@endcan`. `@can('ability')` and `@can('ability', subject)` look up an outcome the handler recorded with `AuthContext::ability` or `ability_for`; the subject is a string or integer such as a record id, not a model. Unrecorded checks are render errors, never allow or deny.
 - [x] **Supported (data-driven):** `@cannot` / `@elsecannot` / `@endcannot`, the negation of `@can` with the same recorded outcomes.
 - [x] **Supported (data-driven):** `@canany([...])` / `@elsecanany` / `@endcanany`, true when any listed ability is allowed; every listed ability must be recorded.
-- [ ] **Partial:** `@env` / `@endenv` and `@production` / `@endproduction` are unavailable; pass the needed environment value or boolean from Rust.
-- [ ] **Partial:** `@session` / `@endsession` and `@context` / `@endcontext` are unavailable; read the required value in Rust and pass it to the view.
+- [x] **Supported:** `@env('name', ...)` / `@env([...])` with `*` wildcards, `@production`, and their closers, with `@else` and `@elseif` branches, matching Blade byte for byte in the `host` fixture. The environment is `Config::environment()` (builder, or `SWORD_ENVIRONMENT`, default `production`), and the Laravel adapter uses the application's `APP_ENV`.
+- [x] **Supported (Laravel adapter only):** `@session('key')` / `@endsession` and `@context('key')` / `@endcontext` bind `value` for their body when the key is present and not null, and restore the outer `value` afterwards, as Blade does. The standalone engine has no session or context, so they are render errors there. `@else` is not supported inside them.
 
 ```html
 @if(user is defined and user != none)

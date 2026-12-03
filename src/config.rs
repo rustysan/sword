@@ -4,6 +4,13 @@ use std::{ffi::OsString, path::PathBuf};
 pub const VIEWS_ENV: &str = "SWORD_VIEWS";
 /// Environment variable holding the template cache capacity.
 pub const CACHE_CAPACITY_ENV: &str = "SWORD_CACHE_CAPACITY";
+/// Environment variable holding the application environment name, such as `local`.
+pub const ENVIRONMENT_ENV: &str = "SWORD_ENVIRONMENT";
+/// The environment name used when none is configured. It is the conservative one, as in
+/// Laravel: `@production` content shows and `@env('local')` content does not.
+pub const DEFAULT_ENVIRONMENT: &str = "production";
+/// Longest accepted environment name.
+pub const MAX_ENVIRONMENT_LEN: usize = 64;
 /// Default number of cached templates.
 pub const DEFAULT_CACHE_CAPACITY: usize = 128;
 /// Largest accepted cache capacity. The limit counts templates, not bytes.
@@ -17,6 +24,7 @@ pub const MAX_CACHE_CAPACITY: usize = 100_000;
 pub struct Config {
     roots: Vec<PathBuf>,
     cache_capacity: usize,
+    environment: String,
 }
 
 impl Default for Config {
@@ -24,6 +32,7 @@ impl Default for Config {
         Self {
             roots: vec![PathBuf::from("resources/views")],
             cache_capacity: DEFAULT_CACHE_CAPACITY,
+            environment: DEFAULT_ENVIRONMENT.to_owned(),
         }
     }
 }
@@ -34,7 +43,7 @@ impl Config {
         ConfigBuilder::default()
     }
 
-    /// Read `SWORD_VIEWS` and `SWORD_CACHE_CAPACITY` once, at application startup.
+    /// Read `SWORD_VIEWS`, `SWORD_CACHE_CAPACITY` and `SWORD_ENVIRONMENT` once, at application startup.
     ///
     /// Unset variables keep the defaults. Do not call this on a request path; use
     /// [`ConfigBuilder::from_env`] to override the result programmatically.
@@ -51,6 +60,12 @@ impl Config {
     pub fn cache_capacity(&self) -> usize {
         self.cache_capacity
     }
+
+    /// The application environment `@env` and `@production` compare against. Under the
+    /// Laravel adapter the framework's own environment is used instead.
+    pub fn environment(&self) -> &str {
+        &self.environment
+    }
 }
 
 /// Builds a [`Config`]. Values set on the builder override environment-derived ones.
@@ -59,6 +74,7 @@ pub struct ConfigBuilder {
     env_roots: Option<Vec<PathBuf>>,
     roots: Option<Vec<PathBuf>>,
     cache_capacity: Option<usize>,
+    environment: Option<String>,
 }
 
 impl ConfigBuilder {
@@ -85,6 +101,13 @@ impl ConfigBuilder {
                     .map_err(|_| ConfigError::NotANumber(CACHE_CAPACITY_ENV))?,
             );
         }
+        if let Some(value) = get(ENVIRONMENT_ENV) {
+            builder.environment = Some(
+                value
+                    .into_string()
+                    .map_err(|_| ConfigError::NotUnicode(ENVIRONMENT_ENV))?,
+            );
+        }
         Ok(builder)
     }
 
@@ -106,6 +129,13 @@ impl ConfigBuilder {
         self
     }
 
+    /// Set the environment name, such as `local`, `staging` or `production`. It must be 1 to
+    /// 64 letters, digits, `_`, `-` or `.`.
+    pub fn environment(mut self, name: impl Into<String>) -> Self {
+        self.environment = Some(name.into());
+        self
+    }
+
     /// Validate the limits and build the configuration.
     pub fn build(self) -> Result<Config, ConfigError> {
         let defaults = Config::default();
@@ -123,9 +153,19 @@ impl ConfigBuilder {
                 max: MAX_CACHE_CAPACITY,
             });
         }
+        let environment = self.environment.unwrap_or(defaults.environment);
+        let valid = !environment.is_empty()
+            && environment.len() <= MAX_ENVIRONMENT_LEN
+            && environment
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        if !valid {
+            return Err(ConfigError::InvalidEnvironment);
+        }
         Ok(Config {
             roots,
             cache_capacity,
+            environment,
         })
     }
 }
@@ -140,6 +180,8 @@ pub enum ConfigError {
     EmptyRoot,
     #[error("cache capacity {value} exceeds the maximum of {max}")]
     CacheCapacityTooLarge { value: usize, max: usize },
+    #[error("the environment name must be 1 to 64 letters, digits, `_`, `-` or `.`")]
+    InvalidEnvironment,
     #[error("{0} must be valid unicode")]
     NotUnicode(&'static str),
     #[error("{0} must be a non-negative whole number")]

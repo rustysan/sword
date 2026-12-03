@@ -50,7 +50,7 @@ First inspect the bundled documentation and source of the pinned `laravel-rust` 
 
 - [x] `@auth`, `@guest` and guard selection. Finding: laravel-rust 0.1.0 and 0.1.4 give a view engine no user, guard or gate, and their authorization is asynchronous and typed, so the engine cannot run it. Decision: the directives read an `AuthContext` that the handler passes as the view data `auth`.
 - [x] `@can`, `@cannot`, `@canany` and their `@else...` forms, over outcomes the handler recorded with the real policies. Syntax: `@can('ability')` or `@can('ability', subject)` with a string or integer subject; no model arguments. See the README.
-- [ ] Add `@env`, `@production`, `@session`, and `@context` only where the host exposes suitable typed values. Define missing-value and nested scope behavior.
+- [x] `@env`, `@production`, `@session` and `@context`. The adapter reads the framework's `APP_ENV`, the request session and the framework context; standalone has a configured environment and no session or context (render error). Missing or null keys skip the block, as in Blade; `value` is restored after nested blocks. Verified against Blade through the adapter.
 - [ ] Investigate `@vite` using the host's actual asset API. Document development and production behavior and any missing hooks.
 - [ ] Evaluate `@inject` as a Rust-native, typed integration. Prefer resolving services in handlers or explicitly registered typed view data; do not introduce a PHP-style string service locator into the framework-neutral engine.
 - [ ] Evaluate `@dump` / `@dd` as development tooling only after defining output, production behavior, and how sensitive request data is excluded. Until then, use Rust debugging or logging.

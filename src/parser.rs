@@ -282,6 +282,8 @@ const BRANCHING: &[&str] = &[
     "can",
     "cannot",
     "canany",
+    "env",
+    "production",
 ];
 
 /// The source of `@foreach`, `@forelse` and `@each`: an expression, or an integer range
@@ -1319,6 +1321,12 @@ impl<'a> Translator<'a> {
                 self.attribute(d)?
             }
             "isset" | "endisset" | "endempty" | "unless" | "endunless" => self.conditions(d)?,
+            "env" | "endenv" | "production" | "endproduction" | "endsession" | "endcontext"
+                if !d.glued =>
+            {
+                self.host_values(d)?
+            }
+            "session" | "context" if d.has_args => self.host_values(d)?,
             "auth" | "guest" | "elseauth" | "elseguest" | "endauth" | "endguest" | "endcan"
             | "endcannot" | "endcanany"
                 if !d.glued =>
@@ -1682,6 +1690,61 @@ impl<'a> Translator<'a> {
                 self.out.push_str("{% endif %}");
             }
             _ => unreachable!("routed by directive()"),
+        }
+        Ok(end)
+    }
+
+    /// `@env`, `@production`, `@session` and `@context`: values only the host can supply.
+    fn host_values(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        match dir {
+            "env" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                let patterns = split_list(arg)
+                    .filter(|parts| !parts.iter().all(|part| part.trim().is_empty()))
+                    .ok_or_else(|| error(name, source, i, "@env expects environment names"))?;
+                for pattern in &patterns {
+                    expression(name, source, i, pattern.trim())?;
+                }
+                self.stack.push(("env", false));
+                self.out
+                    .push_str(&format!("{{% if __sword_env({}) %}}", arg.trim()));
+            }
+            "production" => {
+                self.stack.push(("production", false));
+                self.out.push_str("{% if __sword_env(\"production\") %}");
+            }
+            "session" | "context" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                expression(name, source, i, arg.trim())?;
+                self.stack.push((
+                    if dir == "session" {
+                        "session"
+                    } else {
+                        "context"
+                    },
+                    false,
+                ));
+                self.out.push_str(&format!(
+                    "{{% with value = __sword_{dir}({}) %}}{{% if value is defined %}}",
+                    arg.trim()
+                ));
+            }
+            closing => {
+                let expected = closing.trim_start_matches("end");
+                if !matches!(self.stack.pop(), Some((kind, _)) if kind == expected) {
+                    return Err(error(name, source, i, &format!("unexpected @{closing}")));
+                }
+                self.out
+                    .push_str(if matches!(expected, "session" | "context") {
+                        "{% endif %}{% endwith %}"
+                    } else {
+                        "{% endif %}"
+                    });
+            }
         }
         Ok(end)
     }

@@ -5,6 +5,7 @@ mod cache;
 mod component;
 mod config;
 mod error;
+mod host;
 mod parser;
 mod source_map;
 pub use auth::AuthContext;
@@ -12,7 +13,7 @@ pub use cache::CacheStats;
 pub use component::{Component, ComponentError, Html};
 pub use config::{
     CACHE_CAPACITY_ENV, Config, ConfigBuilder, ConfigError, DEFAULT_CACHE_CAPACITY,
-    MAX_CACHE_CAPACITY, VIEWS_ENV,
+    DEFAULT_ENVIRONMENT, ENVIRONMENT_ENV, MAX_CACHE_CAPACITY, MAX_ENVIRONMENT_LEN, VIEWS_ENV,
 };
 pub use error::Error;
 use serde::Serialize;
@@ -67,6 +68,11 @@ impl Sword {
     pub fn cache_stats(&self) -> CacheStats {
         self.cache.stats()
     }
+    fn host(&self) -> std::sync::Arc<dyn host::Host> {
+        std::sync::Arc::new(host::Standalone {
+            environment: self.config.environment().to_owned(),
+        })
+    }
     /// Render a source string with HTML escaping.
     pub fn render_source(
         &self,
@@ -107,6 +113,7 @@ impl Sword {
             root_path: None,
             trusted: &[],
             fragment,
+            host: self.host(),
         };
         let result = backend::render(job, data, self.config.roots(), self.cache.clone());
         record_outcome(&result, started);
@@ -164,6 +171,7 @@ impl Sword {
                         root_path: Some(path),
                         trusted: &[],
                         fragment,
+                        host: self.host(),
                     };
                     return backend::render(job, data, self.config.roots(), self.cache.clone());
                 }

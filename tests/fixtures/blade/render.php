@@ -19,7 +19,15 @@ function app($abstract = null, array $parameters = []) {
     return $abstract === null ? $container : $container->make($abstract, $parameters);
 }
 
-$container = new Container();
+class FakeApp extends Container {
+    public function environment(...$patterns) {
+        foreach (\Illuminate\Support\Arr::flatten($patterns) as $pattern) {
+            if (\Illuminate\Support\Str::is($pattern, 'staging')) { return true; }
+        }
+        return false;
+    }
+}
+$container = new FakeApp();
 Container::setInstance($container);
 $files = new Filesystem();
 $cache = __DIR__.'/cache';
@@ -40,6 +48,16 @@ $container->instance(ViewFactory::class, $factory);
 $container->instance('blade.compiler', $compiler);
 $container->instance('files', $files);
 $container->instance('config', new \Illuminate\Config\Repository(['view' => ['compiled' => $cache]]));
+
+function host_store(array $values) {
+    return new class($values) {
+        public function __construct(private array $values) {}
+        public function has($key): bool { return isset($this->values[$key]); }
+        public function get($key) { return $this->values[$key] ?? null; }
+    };
+}
+function session() { return host_store(['status' => '<ok>', 'count' => 0, 'nothing' => null]); }
+function context() { return host_store(['trace' => '<t-1>']); }
 
 function auth() {
     return new class {
@@ -72,6 +90,7 @@ $container->instance(\Illuminate\Contracts\Auth\Access\Gate::class, new class {
 });
 
 $cases = [
+    'host' => [],
     'access' => ['post' => ['id' => 7], 'rows' => [['id' => 7], ['id' => 8]]],
     'stacks-depth' => [],
     'stacks-page' => ['name' => '<Ada>', 'show' => false],

@@ -105,7 +105,7 @@ impl<'de> Deserialize<'de> for Html {
 }
 
 /// Turn serialized props into template values, restoring trusted markup.
-fn to_value(json: serde_json::Value) -> Value {
+pub(crate) fn to_value(json: serde_json::Value) -> Value {
     match json {
         serde_json::Value::Object(map) if map.len() == 1 && map.contains_key(marker()) => {
             match map.into_iter().next() {

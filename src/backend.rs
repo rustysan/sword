@@ -12,6 +12,8 @@ pub(crate) struct Job<'a> {
     pub trusted: &'a [String],
     /// Return only this `@fragment` instead of the whole page.
     pub fragment: Option<&'a str>,
+    /// The environment, session and context of the host application.
+    pub host: Arc<dyn crate::host::Host>,
 }
 
 pub(crate) fn render(
@@ -64,6 +66,7 @@ pub(crate) fn render_with_loader(
         root_path,
         trusted,
         fragment,
+        host,
     } = job;
     struct Runtime {
         active: Vec<Frame>,
@@ -161,6 +164,27 @@ pub(crate) fn render_with_loader(
     env.add_function("__sword_aware_chain", aware_chain);
     env.add_function("__sword_aware_get", aware_get);
     env.add_function("__sword_none_exist", none_exist);
+    let environment = Arc::clone(&host);
+    env.add_function(
+        "__sword_env",
+        move |patterns: minijinja::value::Rest<Value>| -> Result<bool, minijinja::Error> {
+            environment_matches(environment.environment(), &patterns)
+        },
+    );
+    let session_host = Arc::clone(&host);
+    env.add_function(
+        "__sword_session",
+        move |key: String| -> Result<Value, minijinja::Error> {
+            host_value(session_host.session(&key))
+        },
+    );
+    let context_host = Arc::clone(&host);
+    env.add_function(
+        "__sword_context",
+        move |key: String| -> Result<Value, minijinja::Error> {
+            host_value(context_host.context(&key))
+        },
+    );
     env.add_function("__sword_auth_check", auth_check);
     env.add_function("__sword_can", can);
     env.add_function("__sword_can_any", can_any);
@@ -927,6 +951,56 @@ fn to_value(value: serde_json::Value) -> Result<Value, Error> {
                 .collect::<Result<Vec<_>, Error>>()?,
         ),
     })
+}
+
+/// `@env` and `@production`: does the environment match any pattern? A pattern is a name,
+/// possibly with `*` wildcards, and patterns may be given as strings or lists of strings.
+fn environment_matches(current: &str, patterns: &[Value]) -> Result<bool, minijinja::Error> {
+    let mut matched = false;
+    for pattern in patterns {
+        let items = match pattern.as_str() {
+            Some(text) => vec![text.to_owned()],
+            None => pattern
+                .try_iter()
+                .ok()
+                .and_then(|items| {
+                    items
+                        .map(|item| item.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(|| auth_error("@env expects environment names or lists of names"))?,
+        };
+        matched |= items.iter().any(|item| wildcard(item, current));
+    }
+    Ok(matched)
+}
+
+/// Match `text` against a pattern whose only special character is `*`.
+fn wildcard(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if !text.starts_with(first) || text.len() < first.len() + last.len() || !text.ends_with(last) {
+        return false;
+    }
+    let mut rest = &text[first.len()..text.len() - last.len()];
+    for middle in &parts[1..parts.len() - 1] {
+        match rest.find(middle) {
+            Some(at) => rest = &rest[at + middle.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// A session or context value, or undefined when it is absent or null, as Laravel's `has`.
+fn host_value(found: Result<Option<serde_json::Value>, String>) -> Result<Value, minijinja::Error> {
+    match found.map_err(|message| auth_error(&message))? {
+        None | Some(serde_json::Value::Null) => Ok(Value::UNDEFINED),
+        Some(value) => Ok(crate::component::to_value(value)),
+    }
 }
 
 fn auth_error(message: &str) -> minijinja::Error {

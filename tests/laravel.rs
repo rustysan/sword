@@ -560,3 +560,51 @@ async fn auth_context_crosses_the_view_boundary() {
     assert!(missing.contains("no auth context"), "{missing}");
     assert_eq!(rendered, " hi | edit ");
 }
+
+#[tokio::test]
+async fn env_session_and_context_match_blade_through_the_adapter() {
+    use laravel::{http::Request, routing::Router, testing::MakesHttpRequests};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_BASE_PATH", root.to_str().unwrap()),
+            ("APP_ENV", "staging"),
+        ]))
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+        })
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider::new());
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/host", |request: Request| async move {
+                    let session = request.session()?;
+                    session.put("status", "<ok>");
+                    session.put("count", 0);
+                    session.put("nothing", serde_json::Value::Null);
+                    laravel::context::add("trace", "<t-1>");
+                    Ok::<_, laravel::Error>(view("host", ()).render()?.into_string())
+                });
+                route.get("/nosession", |_: Request| async move {
+                    Ok::<_, laravel::Error>(view("host", ()).render()?.into_string())
+                });
+            });
+        })
+        .create();
+    let body = app.get("/host").await.assert_ok().text();
+    let expected = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/blade/expected/host.html"),
+    )
+    .unwrap();
+    assert_eq!(body, expected);
+    // Without a stored session value or context value, the same view renders those blocks empty.
+    let body = app.get("/nosession").await.assert_ok().text();
+    assert!(
+        !body.contains("&lt;ok&gt;") && !body.contains("&lt;t-1&gt;"),
+        "{body}"
+    );
+}
