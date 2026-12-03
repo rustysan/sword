@@ -725,3 +725,90 @@ async fn dump_runs_only_when_enabled_in_a_development_environment() {
         std::fs::remove_dir_all(root).ok();
     }
 }
+
+async fn who(
+    laravel::routing::Params(id): laravel::routing::Params<u32>,
+    request: laravel::http::Request,
+) -> laravel::Result<String> {
+    let who = format!("user-{id}");
+    request.session()?.put("who", &who);
+    laravel::context::add("who", &who);
+    // Yield so the requests interleave between recording and rendering.
+    tokio::task::yield_now().await;
+    let auth = rust_avel_sword::AuthContext::authenticated().ability_for("see", id, id % 2 == 0);
+    Ok(view("who", data! { id => id, auth => auth })
+        .render()?
+        .into_string())
+}
+
+/// Request-derived data (session values, the context, the auth decisions the handler made)
+/// must never leak between requests that are in flight at the same time.
+#[tokio::test]
+async fn concurrent_requests_keep_their_session_context_and_auth_apart() {
+    use laravel::{routing::Router, testing::MakesHttpRequests};
+    let root = std::env::temp_dir().join(format!("sword-isolation-{}", std::process::id()));
+    let views = root.join("resources/views");
+    std::fs::create_dir_all(&views).unwrap();
+    std::fs::write(
+        views.join("who.sword.html"),
+        "{{ id }}:@session('who'){{ value }}@endsession:@context('who'){{ value }}@endcontext:@can('see', id)yes@else no@endcan",
+    )
+    .unwrap();
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+        })
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider::new());
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/who/{id}", who);
+            });
+        })
+        .create();
+    let requests = (1..=12u32).map(|id| {
+        let app = &app;
+        async move { (id, app.get(format!("/who/{id}")).await.assert_ok().text()) }
+    });
+    let responses = futures_join(requests).await;
+    std::fs::remove_dir_all(&root).ok();
+    assert_eq!(responses.len(), 12);
+    for (id, body) in responses {
+        let allowed = if id % 2 == 0 { "yes" } else { " no" };
+        assert_eq!(body, format!("{id}:user-{id}:user-{id}:{allowed}"));
+    }
+}
+
+/// Polls every future on the current task, so they interleave at each await point.
+async fn futures_join<F: std::future::Future>(
+    futures: impl IntoIterator<Item = F>,
+) -> Vec<F::Output> {
+    use std::{pin::Pin, task::Poll};
+    let mut pending: Vec<Option<Pin<Box<F>>>> =
+        futures.into_iter().map(|f| Some(Box::pin(f))).collect();
+    let mut done: Vec<Option<F::Output>> = pending.iter().map(|_| None).collect();
+    std::future::poll_fn(move |cx| {
+        let mut remaining = false;
+        for (slot, output) in pending.iter_mut().zip(done.iter_mut()) {
+            if let Some(future) = slot {
+                match future.as_mut().poll(cx) {
+                    Poll::Ready(value) => {
+                        *output = Some(value);
+                        *slot = None;
+                    }
+                    Poll::Pending => remaining = true,
+                }
+            }
+        }
+        if remaining {
+            Poll::Pending
+        } else {
+            Poll::Ready(done.iter_mut().map(|o| o.take().unwrap()).collect())
+        }
+    })
+    .await
+}
