@@ -98,7 +98,7 @@ Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` re
 - [x] **Supported:** `@checked`, `@selected`, `@disabled`, `@readonly`, and `@required` output their attribute when the condition is truthy.
 - [x] **Supported (Laravel adapter only):** `@vite('entry')`, `@vite([...])` and `@viteReactRefresh` print the framework's trusted asset tags (dev server through `public/hot`, otherwise the built manifest). Not supported: Blade's second argument, a build directory, and the CSP nonce helper. Standalone engines have no Vite integration; `@vite` there is a render error.
 - [ ] **Not applicable:** `@use` imports of PHP classes, functions, or constants. A Rust-native integration would use typed Rust APIs or a separately designed compile-time mechanism.
-- [ ] **Partial:** `@inject` is unavailable; resolve services in Rust and pass the needed data to the view.
+- [x] **Intentionally unsupported:** `@inject('name', Service)`. Sword expressions cannot call methods, so an injected service object would have nothing to offer a template, and laravel-rust's `resolve::<T>()` is asynchronous and typed, so the synchronous engine cannot call it. Resolve services in the handler and pass the results as view data, or as an `AuthContext` or typed component props. See the roadmap's decision.
 - [ ] **Not applicable:** `@php` / `@endphp` and inline `@php(...)`; Sword does not execute PHP. A possible Rust-native alternative is discussed in the roadmap.
 - [ ] **Partial:** `@dd` / `@dump` are unavailable; inspect or log data in Rust.
 
