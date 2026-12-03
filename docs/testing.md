@@ -7,15 +7,17 @@ Run these checks from the package directory:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --features laravel,dump -- -D warnings
-cargo test
-cargo test --features laravel,dump
-cargo doc --no-deps --features laravel,dump
-cargo package --list
+cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets --features laravel,dump -- -D warnings
+cargo test --locked
+cargo test --locked --features laravel,dump
+cargo doc --locked --no-deps --features laravel,dump
+cargo package --locked --list
 ```
 
 Set `RUSTDOCFLAGS` to `-D warnings` when running `cargo doc`. README.md and all Markdown pages in docs/ run as rustdoc tests; lines starting with `# ` are compiled but hidden.
+
+Cargo.lock is committed and resolves the newest supported Laravel Rust (0.1.4). CI also runs the tests against 0.1.0 with `cargo update -p laravel-rust --precise 0.1.0`.
 
 Also check the default release build contains no `@dump` code, and each feature on its own:
 
