@@ -7,7 +7,7 @@ fn engine() -> Sword {
     Sword::new(
         Config::builder()
             .roots(vec![
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blade/sword"),
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/templates"),
             ])
             .build()
             .unwrap(),

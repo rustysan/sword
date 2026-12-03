@@ -191,7 +191,7 @@ fn the_new_names_are_plain_text_without_an_argument_list() {
 }
 
 #[test]
-fn else_works_after_isset_empty_and_unless_as_in_blade() {
+fn else_works_after_isset_empty_and_unless() {
     let source = "@isset(a)y@else n@endisset|@empty(b)e@else f@endempty|@unless(c)u@else v@endunless|@isset(a)@elseif(c)z@endisset";
     assert_eq!(
         render(source, json!({"a": 1, "b": [1], "c": false})).unwrap(),

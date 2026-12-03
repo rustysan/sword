@@ -1,1 +1,0 @@
-@foreach($groups as $group)<p>{{ $loop->index }}:{{ $loop->iteration }}:@if($loop->first)<i>first</i>@else<i>not-first</i>@endif:@if($loop->last)<i>last</i>@else<i>not-last</i>@endif [@forelse($group as $item){{ $loop->index }}={{ $item }};@empty empty outer={{ $loop->index }}@endforelse] outer={{ $loop->index }}</p>@endforeach

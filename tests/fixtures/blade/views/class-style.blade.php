@@ -1,1 +1,0 @@
-<p @class(['p-4', 'font-bold' => $bold, 'bg-red' => $error]) @style(['background-color: red', 'font-weight: bold' => $bold, 'color: blue;' => $error])>x</p><i @class(['a' => $error])>y</i>
