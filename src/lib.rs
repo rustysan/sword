@@ -1,28 +1,4 @@
-//! Blade-inspired HTML templates for Rust.
-//!
-//! Sword reads `.sword.html` templates (`@if`, `@foreach`, `<x-component>`, layouts, stacks and
-//! more), translates them to MiniJinja privately, and renders them against `serde` data.
-//!
-//! ```
-//! use rust_avel_sword::Sword;
-//! use serde_json::json;
-//!
-//! let html = Sword::default().render_source("greeting", "Hello {{ name }}", &json!({"name": "<Ada>"}))?;
-//! assert_eq!(html, "Hello &lt;Ada&gt;");
-//! # Ok::<(), rust_avel_sword::Error>(())
-//! ```
-//!
-//! # Features
-//!
-//! None are on by default.
-//!
-//! - `laravel`: the `laravel` module with `SwordServiceProvider`, which registers Sword as a
-//!   view engine for Laravel Rust (`>=0.1.0, <0.1.5`; needs Rust 1.99).
-//! - `dump`: the development-only `@dump` directive. It also needs [`Config::dump`] and a
-//!   `local` or `testing` environment, so enabling the feature alone renders nothing.
-//!
-//! The minimum supported Rust version is 1.95 without the `laravel` feature.
-#![deny(missing_docs)]
+#![doc = include_str!("../README.md")]
 mod auth;
 mod backend;
 mod cache;
@@ -267,4 +243,9 @@ fn valid_name(name: &str) -> bool {
                 && p.chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         })
+}
+
+#[cfg(doctest)]
+mod guide {
+    include!(concat!(env!("OUT_DIR"), "/documentation.rs"));
 }

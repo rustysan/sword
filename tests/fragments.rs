@@ -1,3 +1,4 @@
+//! Tests for fragments.
 use rust_avel_sword::{Error, Sword};
 use serde_json::json;
 

@@ -1,3 +1,4 @@
+//! Tests for laravel.
 #![cfg(feature = "laravel")]
 use laravel::{
     Application,
@@ -6,11 +7,12 @@ use laravel::{
 };
 use rust_avel_sword::laravel::SwordServiceProvider;
 
+mod common;
+
 #[tokio::test]
 async fn sword_and_jinja_resolve_together() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -37,8 +39,7 @@ async fn sword_and_jinja_resolve_together() {
 async fn csrf_uses_current_request_session() {
     use laravel::{http::Request, routing::Router, testing::MakesHttpRequests};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_config(|config, _| {
             config.app.key = Some(laravel::crypt::Encrypter::generate_key(
                 laravel::crypt::Cipher::Aes256Cbc,
@@ -73,8 +74,7 @@ async fn csrf_uses_current_request_session() {
 #[tokio::test]
 async fn validation_errors_use_laravel_view_data() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -97,8 +97,7 @@ async fn validation_errors_use_laravel_view_data() {
 #[tokio::test]
 async fn included_views_use_laravel_finder() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -117,8 +116,7 @@ async fn included_views_use_laravel_finder() {
 #[tokio::test]
 async fn component_views_use_laravels_finder() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -140,8 +138,7 @@ async fn component_views_use_laravels_finder() {
 #[tokio::test]
 async fn framework_finder_only_loads_taken_includes() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -167,8 +164,7 @@ async fn framework_finder_only_loads_taken_includes() {
 #[tokio::test]
 async fn bound_expression_errors_and_null_values_cross_the_laravel_boundary() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -190,8 +186,7 @@ async fn bound_expression_errors_and_null_values_cross_the_laravel_boundary() {
 #[tokio::test]
 async fn nested_template_error_reports_its_original_file_and_line() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -276,8 +271,7 @@ async fn normal_view_reuses_cache_and_reloads_nested_edits() {
     std::fs::write(views.join("child.sword.html"), "Hello {{ name }}").unwrap();
     let provider = SwordServiceProvider::new();
     let registered = provider.clone();
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(registered);
         })
@@ -369,8 +363,7 @@ async fn adapter_renders_emit_a_span_without_request_data() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let subscriber = tracing_subscriber::registry().with(Spans(seen.clone()));
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -394,8 +387,7 @@ async fn adapter_renders_emit_a_span_without_request_data() {
 
 fn fixture_app() -> Application {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app");
-    Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -498,8 +490,7 @@ fn typed_app(name: &str, typed: bool) -> (Application, std::path::PathBuf) {
     if typed {
         provider = provider.component::<Pill>("pill").unwrap();
     }
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(move |providers| {
             providers.add(provider);
         })
@@ -538,8 +529,7 @@ async fn auth_context_crosses_the_view_boundary() {
         "@auth hi @else bye @endauth|@can('edit', 3) edit @else no @endcan",
     )
     .unwrap();
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -630,8 +620,7 @@ fn vite_app(name: &str, hot: bool) -> (Application, std::path::PathBuf) {
     if hot {
         std::fs::write(root.join("public/hot"), "http://localhost:5173").unwrap();
     }
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_providers(|providers| {
             providers.add(SwordServiceProvider::new());
         })
@@ -679,29 +668,14 @@ async fn vite_renders_trusted_asset_tags_from_the_manifest_and_the_dev_server() 
 }
 
 #[cfg(feature = "dump")]
-#[tokio::test]
-async fn dump_runs_only_when_enabled_in_a_development_environment() {
-    fn app(name: &str, environment: &str, enabled: bool) -> (Application, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!("sword-dump-{}-{name}", std::process::id()));
-        let views = root.join("resources/views");
-        std::fs::create_dir_all(&views).unwrap();
-        std::fs::write(
-            views.join("page.sword.html"),
-            "[@dump(user, ['name'])][@dump(missing.x)]",
-        )
-        .unwrap();
-        let app = Application::configure()
-            .replace_env(Env::from_iter([
-                ("APP_BASE_PATH", root.to_str().unwrap()),
-                ("APP_ENV", environment),
-            ]))
-            .with_providers(move |providers| {
-                providers.add(SwordServiceProvider::new().dump(enabled));
-            })
-            .create();
-        (app, root)
-    }
-    let render = |app: Application| async move {
+mod dump {
+    use super::common::{self, Scratch};
+    use laravel::view::{data, view};
+    use rust_avel_sword::laravel::SwordServiceProvider;
+
+    const PAGE: &str = "[@dump(user, ['name'])][@dump(missing.x)]";
+
+    async fn render(app: &laravel::Application) -> Result<String, String> {
         app.scope(async || {
             view(
                 "page",
@@ -712,17 +686,187 @@ async fn dump_runs_only_when_enabled_in_a_development_environment() {
             .map_err(|error| error.to_string())
         })
         .await
-    };
-    let (local, local_root) = app("local", "local", true);
-    let (production, production_root) = app("production", "production", true);
-    let (disabled, disabled_root) = app("disabled", "local", false);
-    // In a development environment the second dump's argument is evaluated, and fails.
-    let error = render(local).await.unwrap_err();
-    assert!(error.contains("undefined value"), "{error}");
-    assert_eq!(render(production).await.unwrap(), "[][]");
-    assert_eq!(render(disabled).await.unwrap(), "[][]");
-    for root in [local_root, production_root, disabled_root] {
-        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn dump_runs_when_enabled_in_a_development_environment() {
+        let scratch = Scratch::new("dump-local", &[("page.sword.html", PAGE)]);
+        let app = common::app(&scratch.0)
+            .with_env("APP_ENV", "local")
+            .with_providers(|providers| {
+                providers.add(SwordServiceProvider::new().dump(true));
+            })
+            .create();
+        // The second dump's argument is evaluated in development, and fails.
+        let error = render(&app).await.unwrap_err();
+        assert!(error.contains("undefined value"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn dump_is_inert_when_not_enabled() {
+        let scratch = Scratch::new("dump-off", &[("page.sword.html", PAGE)]);
+        for environment in ["local", "production"] {
+            let app = common::app(&scratch.0)
+                .with_env("APP_ENV", environment)
+                .with_providers(|providers| {
+                    providers.add(SwordServiceProvider::new());
+                })
+                .create();
+            assert_eq!(render(&app).await.unwrap(), "[][]", "{environment}");
+        }
+    }
+
+    #[tokio::test]
+    async fn enabling_dump_outside_development_stops_the_application_booting() {
+        let scratch = Scratch::new("dump-prod", &[("page.sword.html", PAGE)]);
+        for environment in ["production", "staging"] {
+            let error = common::app(&scratch.0)
+                .with_env("APP_ENV", environment)
+                .with_providers(|providers| {
+                    providers.add(SwordServiceProvider::new().dump(true));
+                })
+                .create()
+                .boot()
+                .await
+                .expect_err("booting should fail");
+            let message = error.to_string();
+            assert!(
+                message.contains("@dump is enabled") && message.contains(environment),
+                "{message}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_environment_setting_enables_dump_and_the_builder_overrides_it() {
+        let scratch = Scratch::new("dump-env", &[("page.sword.html", PAGE)]);
+        // `SWORD_DUMP=true` enables it in development...
+        let app = common::app(&scratch.0)
+            .with_env("APP_ENV", "local")
+            .with_env("SWORD_DUMP", "true")
+            .with_providers(|providers| {
+                providers.add(SwordServiceProvider::new());
+            })
+            .create();
+        assert!(render(&app).await.unwrap_err().contains("undefined value"));
+        // ...stops a production boot...
+        let error = common::app(&scratch.0)
+            .with_env("APP_ENV", "production")
+            .with_env("SWORD_DUMP", "true")
+            .with_providers(|providers| {
+                providers.add(SwordServiceProvider::new());
+            })
+            .create()
+            .boot()
+            .await;
+        assert!(error.is_err());
+        // ...and an explicit `.dump(false)` wins over the environment.
+        let app = common::app(&scratch.0)
+            .with_env("APP_ENV", "production")
+            .with_env("SWORD_DUMP", "true")
+            .with_providers(|providers| {
+                providers.add(SwordServiceProvider::new().dump(false));
+            })
+            .create();
+        app.boot().await.unwrap();
+        assert_eq!(render(&app).await.unwrap(), "[][]");
+    }
+}
+
+mod settings {
+    use super::common::{self, Scratch};
+    use rust_avel_sword::laravel::{SwordServiceProvider, SwordSettings};
+
+    fn page() -> Scratch {
+        Scratch::new("settings", &[("page.sword.html", "x")])
+    }
+
+    #[tokio::test]
+    async fn defaults_come_from_the_registered_section() {
+        let scratch = page();
+        let provider = SwordServiceProvider::new();
+        let app = common::app(&scratch.0)
+            .with_providers({
+                let provider = provider.clone();
+                move |providers| {
+                    providers.add(provider);
+                }
+            })
+            .create();
+        let settings = app.config().section::<SwordSettings>();
+        assert_eq!(settings.cache_capacity, 128);
+        assert!(!settings.dump);
+        assert_eq!(provider.cache_stats().capacity, 128);
+    }
+
+    #[tokio::test]
+    async fn the_environment_sets_the_cache_capacity() {
+        let scratch = page();
+        let provider = SwordServiceProvider::new();
+        let app = common::app(&scratch.0)
+            .with_env("SWORD_CACHE_CAPACITY", "7")
+            .with_providers({
+                let provider = provider.clone();
+                move |providers| {
+                    providers.add(provider);
+                }
+            })
+            .create();
+        assert_eq!(app.config().section::<SwordSettings>().cache_capacity, 7);
+        assert_eq!(provider.cache_stats().capacity, 7);
+    }
+
+    #[tokio::test]
+    async fn application_config_overrides_the_environment_and_the_builder_overrides_both() {
+        let scratch = page();
+        let provider = SwordServiceProvider::new();
+        let _app = common::app(&scratch.0)
+            .with_env("SWORD_CACHE_CAPACITY", "7")
+            .with_config(|config, _| {
+                config.section_mut::<SwordSettings>().cache_capacity = 9;
+            })
+            .with_providers({
+                let provider = provider.clone();
+                move |providers| {
+                    providers.add(provider);
+                }
+            })
+            .create();
+        assert_eq!(provider.cache_stats().capacity, 9);
+
+        let explicit = SwordServiceProvider::new().with_cache_capacity(3);
+        let _app = common::app(&scratch.0)
+            .with_env("SWORD_CACHE_CAPACITY", "7")
+            .with_providers({
+                let explicit = explicit.clone();
+                move |providers| {
+                    providers.add(explicit);
+                }
+            })
+            .create();
+        assert_eq!(explicit.cache_stats().capacity, 3);
+    }
+
+    #[tokio::test]
+    async fn malformed_environment_values_stop_startup() {
+        let scratch = page();
+        let result = std::panic::catch_unwind(|| {
+            common::app(&scratch.0)
+                .with_env("SWORD_CACHE_CAPACITY", "lots")
+                .with_providers(|providers| {
+                    providers.add(SwordServiceProvider::new());
+                })
+                .create()
+        });
+        let Err(panic) = result else {
+            panic!("startup should fail");
+        };
+        let message = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            .unwrap_or_default();
+        assert!(message.contains("SWORD_CACHE_CAPACITY"), "{message}");
     }
 }
 
@@ -754,8 +898,7 @@ async fn concurrent_requests_keep_their_session_context_and_auth_apart() {
         "{{ id }}:@session('who'){{ value }}@endsession:@context('who'){{ value }}@endcontext:@can('see', id)yes@else no@endcan",
     )
     .unwrap();
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+    let app = common::app(&root)
         .with_config(|config, _| {
             config.app.key = Some(laravel::crypt::Encrypter::generate_key(
                 laravel::crypt::Cipher::Aes256Cbc,

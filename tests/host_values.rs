@@ -1,3 +1,4 @@
+//! Tests for host values.
 use rust_avel_sword::{Config, ConfigBuilder, ConfigError, Error, Sword};
 use serde_json::json;
 

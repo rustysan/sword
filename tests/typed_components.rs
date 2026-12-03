@@ -1,3 +1,4 @@
+//! Tests for typed components.
 use rust_avel_sword::{Component, ComponentError, Config, Html, Sword};
 use serde::{Deserialize, Serialize};
 use serde_json::json;

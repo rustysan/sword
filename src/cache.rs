@@ -55,6 +55,17 @@ impl Cache {
         )
     }
 
+    /// Change the capacity, dropping the oldest entries that no longer fit.
+    #[cfg(feature = "laravel")]
+    pub fn set_capacity(&self, capacity: usize) {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        inner.stats.capacity = capacity;
+        while inner.entries.len() > capacity {
+            inner.entries.pop_front();
+        }
+        inner.stats.entries = inner.entries.len();
+    }
+
     pub fn components(&self) -> Arc<crate::component::Components> {
         Arc::clone(&self.1)
     }
