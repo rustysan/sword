@@ -4,6 +4,8 @@ mod backend;
 mod cache;
 mod component;
 mod config;
+#[cfg(feature = "dump")]
+mod dump;
 mod error;
 mod host;
 mod parser;
@@ -68,6 +70,17 @@ impl Sword {
     pub fn cache_stats(&self) -> CacheStats {
         self.cache.stats()
     }
+    /// Whether `@dump` may run: compiled in, enabled, and in a development environment.
+    fn dump_enabled(&self) -> bool {
+        #[cfg(feature = "dump")]
+        {
+            self.config.dump() && dump::development(self.config.environment())
+        }
+        #[cfg(not(feature = "dump"))]
+        {
+            false
+        }
+    }
     fn host(&self) -> std::sync::Arc<dyn host::Host> {
         std::sync::Arc::new(host::Standalone {
             environment: self.config.environment().to_owned(),
@@ -114,6 +127,7 @@ impl Sword {
             trusted: &[],
             fragment,
             host: self.host(),
+            dump: self.dump_enabled(),
         };
         let result = backend::render(job, data, self.config.roots(), self.cache.clone());
         record_outcome(&result, started);
@@ -172,6 +186,7 @@ impl Sword {
                         trusted: &[],
                         fragment,
                         host: self.host(),
+                        dump: self.dump_enabled(),
                     };
                     return backend::render(job, data, self.config.roots(), self.cache.clone());
                 }

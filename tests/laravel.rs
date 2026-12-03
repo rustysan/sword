@@ -677,3 +677,51 @@ async fn vite_renders_trusted_asset_tags_from_the_manifest_and_the_dev_server() 
         "{html}"
     );
 }
+
+#[cfg(feature = "dump")]
+#[tokio::test]
+async fn dump_runs_only_when_enabled_in_a_development_environment() {
+    fn app(name: &str, environment: &str, enabled: bool) -> (Application, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("sword-dump-{}-{name}", std::process::id()));
+        let views = root.join("resources/views");
+        std::fs::create_dir_all(&views).unwrap();
+        std::fs::write(
+            views.join("page.sword.html"),
+            "[@dump(user, ['name'])][@dump(missing.x)]",
+        )
+        .unwrap();
+        let app = Application::configure()
+            .replace_env(Env::from_iter([
+                ("APP_BASE_PATH", root.to_str().unwrap()),
+                ("APP_ENV", environment),
+            ]))
+            .with_providers(move |providers| {
+                providers.add(SwordServiceProvider::new().dump(enabled));
+            })
+            .create();
+        (app, root)
+    }
+    let render = |app: Application| async move {
+        app.scope(async || {
+            view(
+                "page",
+                data! { user => serde_json::json!({"name": "Ada", "password": "x"}) },
+            )
+            .render()
+            .map(|html| html.into_string())
+            .map_err(|error| error.to_string())
+        })
+        .await
+    };
+    let (local, local_root) = app("local", "local", true);
+    let (production, production_root) = app("production", "production", true);
+    let (disabled, disabled_root) = app("disabled", "local", false);
+    // In a development environment the second dump's argument is evaluated, and fails.
+    let error = render(local).await.unwrap_err();
+    assert!(error.contains("undefined value"), "{error}");
+    assert_eq!(render(production).await.unwrap(), "[][]");
+    assert_eq!(render(disabled).await.unwrap(), "[][]");
+    for root in [local_root, production_root, disabled_root] {
+        std::fs::remove_dir_all(root).ok();
+    }
+}

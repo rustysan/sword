@@ -100,7 +100,7 @@ Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` re
 - [ ] **Not applicable:** `@use` imports of PHP classes, functions, or constants. A Rust-native integration would use typed Rust APIs or a separately designed compile-time mechanism.
 - [x] **Intentionally unsupported:** `@inject('name', Service)`. Sword expressions cannot call methods, so an injected service object would have nothing to offer a template, and laravel-rust's `resolve::<T>()` is asynchronous and typed, so the synchronous engine cannot call it. Resolve services in the handler and pass the results as view data, or as an `AuthContext` or typed component props. See the roadmap's decision.
 - [ ] **Not applicable:** `@php` / `@endphp` and inline `@php(...)`; Sword does not execute PHP. A possible Rust-native alternative is discussed in the roadmap.
-- [ ] **Partial:** `@dd` / `@dump` are unavailable; inspect or log data in Rust.
+- [x] **Supported, development only:** `@dump(value, ['field', ...])` behind the opt-in `dump` Cargo feature, `Config::dump(true)` (or `SWORD_DUMP=1`, `SwordServiceProvider::dump(true)`) and a `local` or `testing` environment; otherwise it renders nothing and never evaluates its argument. Maps show only the fields you list. **Intentionally unsupported:** `@dd`, a syntax error, because stopping a render halfway has no useful meaning with sections, fragments and stacks.
 
 ```html
 <x-panel title="Orders">

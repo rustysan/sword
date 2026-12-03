@@ -11,6 +11,9 @@ pub const ENVIRONMENT_ENV: &str = "SWORD_ENVIRONMENT";
 pub const DEFAULT_ENVIRONMENT: &str = "production";
 /// Longest accepted environment name.
 pub const MAX_ENVIRONMENT_LEN: usize = 64;
+/// Environment variable that enables `@dump`; only read with the `dump` feature.
+#[cfg(feature = "dump")]
+pub const DUMP_ENV: &str = "SWORD_DUMP";
 /// Default number of cached templates.
 pub const DEFAULT_CACHE_CAPACITY: usize = 128;
 /// Largest accepted cache capacity. The limit counts templates, not bytes.
@@ -25,6 +28,7 @@ pub struct Config {
     roots: Vec<PathBuf>,
     cache_capacity: usize,
     environment: String,
+    dump: bool,
 }
 
 impl Default for Config {
@@ -33,6 +37,7 @@ impl Default for Config {
             roots: vec![PathBuf::from("resources/views")],
             cache_capacity: DEFAULT_CACHE_CAPACITY,
             environment: DEFAULT_ENVIRONMENT.to_owned(),
+            dump: false,
         }
     }
 }
@@ -66,6 +71,12 @@ impl Config {
     pub fn environment(&self) -> &str {
         &self.environment
     }
+
+    /// Whether `@dump` was enabled. It still runs only in a `local` or `testing` environment.
+    #[cfg(feature = "dump")]
+    pub fn dump(&self) -> bool {
+        self.dump
+    }
 }
 
 /// Builds a [`Config`]. Values set on the builder override environment-derived ones.
@@ -75,6 +86,7 @@ pub struct ConfigBuilder {
     roots: Option<Vec<PathBuf>>,
     cache_capacity: Option<usize>,
     environment: Option<String>,
+    dump: Option<bool>,
 }
 
 impl ConfigBuilder {
@@ -108,6 +120,13 @@ impl ConfigBuilder {
                     .map_err(|_| ConfigError::NotUnicode(ENVIRONMENT_ENV))?,
             );
         }
+        #[cfg(feature = "dump")]
+        if let Some(value) = get(DUMP_ENV) {
+            let value = value
+                .into_string()
+                .map_err(|_| ConfigError::NotUnicode(DUMP_ENV))?;
+            builder.dump = Some(matches!(value.trim(), "1" | "true"));
+        }
         Ok(builder)
     }
 
@@ -133,6 +152,14 @@ impl ConfigBuilder {
     /// 64 letters, digits, `_`, `-` or `.`.
     pub fn environment(mut self, name: impl Into<String>) -> Self {
         self.environment = Some(name.into());
+        self
+    }
+
+    /// Enable `@dump`, a development tool. It is off by default and renders nothing outside a
+    /// `local` or `testing` environment, whatever is set here.
+    #[cfg(feature = "dump")]
+    pub fn dump(mut self, enabled: bool) -> Self {
+        self.dump = Some(enabled);
         self
     }
 
@@ -166,6 +193,7 @@ impl ConfigBuilder {
             roots,
             cache_capacity,
             environment,
+            dump: self.dump.unwrap_or(false),
         })
     }
 }

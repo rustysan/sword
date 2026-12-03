@@ -15,6 +15,7 @@ use laravel::view::{Engine, Html, Template, TemplateError};
 pub struct SwordServiceProvider {
     cache: std::sync::Arc<crate::cache::Cache>,
     components: std::sync::Arc<crate::component::Components>,
+    dump: bool,
 }
 
 impl Default for SwordServiceProvider {
@@ -30,7 +31,16 @@ impl SwordServiceProvider {
         Self {
             cache: std::sync::Arc::new(crate::cache::Cache::new(128, components.clone())),
             components,
+            dump: false,
         }
+    }
+
+    /// Enable `@dump`, a development tool; see [`Config::dump`](crate::Config::dump). It still
+    /// renders nothing unless the application's environment is `local` or `testing`.
+    #[cfg(feature = "dump")]
+    pub fn dump(mut self, enabled: bool) -> Self {
+        self.dump = enabled;
+        self
     }
 
     /// Set the maximum number of cached templates, capped at
@@ -71,6 +81,7 @@ impl ServiceProvider for SwordServiceProvider {
             "sword.html",
             SwordEngine {
                 cache: self.cache.clone(),
+                dump: self.dump,
             },
         );
     }
@@ -120,7 +131,23 @@ impl crate::host::Host for LaravelHost {
 
 struct SwordEngine {
     cache: std::sync::Arc<crate::cache::Cache>,
+    dump: bool,
 }
+impl SwordEngine {
+    /// Whether `@dump` may run: compiled in, enabled, and in a development environment.
+    fn dump_allowed(&self, environment: &str) -> bool {
+        #[cfg(feature = "dump")]
+        {
+            self.dump && crate::dump::development(environment)
+        }
+        #[cfg(not(feature = "dump"))]
+        {
+            let _ = (self.dump, environment);
+            false
+        }
+    }
+}
+
 impl Engine for SwordEngine {
     fn render(&self, template: &Template<'_>) -> laravel::Result<Html> {
         let source = template.source()?;
@@ -154,6 +181,7 @@ impl Engine for SwordEngine {
             root_path: Some(template.path().to_path_buf()),
             trusted: &trusted,
             fragment: template.block(),
+            dump: self.dump_allowed(template.config().app.env.as_str()),
             host: std::sync::Arc::new(LaravelHost {
                 environment: template.config().app.env.as_str().to_owned(),
                 session: template.session().cloned(),

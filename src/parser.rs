@@ -1326,7 +1326,7 @@ impl<'a> Translator<'a> {
             {
                 self.host_values(d)?
             }
-            "session" | "context" | "vite" if d.has_args => self.host_values(d)?,
+            "session" | "context" | "vite" | "dump" | "dd" if d.has_args => self.host_values(d)?,
             "viteReactRefresh" if !d.glued => self.host_values(d)?,
             "auth" | "guest" | "elseauth" | "elseguest" | "endauth" | "endguest" | "endcan"
             | "endcannot" | "endcanany"
@@ -1731,6 +1731,41 @@ impl<'a> Translator<'a> {
                     .push_str(&format!("{{{{ __sword_vite({}) }}}}", parts[0].trim()));
             }
             "viteReactRefresh" => self.out.push_str("{{ __sword_vite_refresh() }}"),
+            "dd" => {
+                return Err(error(
+                    name,
+                    source,
+                    i,
+                    "@dd is not supported because it would stop a render halfway; use @dump",
+                ));
+            }
+            "dump" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                let parts = split_list(arg)
+                    .filter(|parts| matches!(parts.len(), 1 | 2) && !parts[0].trim().is_empty())
+                    .ok_or_else(|| {
+                        error(
+                            name,
+                            source,
+                            i,
+                            "@dump takes a value and an optional list of field names to show",
+                        )
+                    })?;
+                for part in &parts {
+                    expression(name, source, i, part.trim())?;
+                }
+                // Without the `dump` feature the directive is compiled out entirely. With it,
+                // the value is evaluated only inside the eligibility check.
+                #[cfg(feature = "dump")]
+                {
+                    let fields = parts.get(1).map_or("none", |part| part.trim());
+                    self.out.push_str(&format!(
+                        "{{% if __sword_dump_enabled() %}}<pre class=\"sword-dump\">{{{{ __sword_dump({}, {fields}) }}}}</pre>{{% endif %}}",
+                        parts[0].trim()
+                    ));
+                }
+            }
             "production" => {
                 self.stack.push(("production", false));
                 self.out.push_str("{% if __sword_env(\"production\") %}");

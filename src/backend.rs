@@ -14,6 +14,8 @@ pub(crate) struct Job<'a> {
     pub fragment: Option<&'a str>,
     /// The environment, session and context of the host application.
     pub host: Arc<dyn crate::host::Host>,
+    /// Whether `@dump` may run in this render.
+    pub dump: bool,
 }
 
 pub(crate) fn render(
@@ -67,6 +69,7 @@ pub(crate) fn render_with_loader(
         trusted,
         fragment,
         host,
+        dump,
     } = job;
     struct Runtime {
         active: Vec<Frame>,
@@ -217,6 +220,14 @@ pub(crate) fn render_with_loader(
                 .vite_react_refresh()
                 .map_err(|message| auth_error(&message))?;
             Ok(Value::from_safe_string(markup))
+        },
+    );
+    env.add_function("__sword_dump_enabled", move || dump);
+    #[cfg(feature = "dump")]
+    env.add_function(
+        "__sword_dump",
+        |value: Value, allowed: Option<Vec<String>>| -> String {
+            crate::dump::render(&value, &allowed.unwrap_or_default())
         },
     );
     env.add_function("__sword_auth_check", auth_check);

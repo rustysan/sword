@@ -147,6 +147,24 @@ view("posts.show", data! { post => post, auth => auth })
 
 Session and context work only with the Laravel adapter, which reads the request's session and the framework context. A route outside the `web` group has no session, which is a render error that says so. The standalone engine has neither, and `@session` or `@context` there is a render error; pass flash data as view data instead. The key is read at render time and any session key can be read, so only trusted template authors should write these directives.
 
+## Dumping a value while developing
+
+`@dump(value, ['field', ...])` prints a value in an escaped `<pre class="sword-dump">` so a template can be debugged without leaving the page. It is development tooling with several independent switches, all of which must be on:
+
+- the `dump` Cargo feature, which is off by default and compiles the collector out of normal builds;
+- `Config::builder().dump(true)` (or `SWORD_DUMP=1` with `Config::from_env()`, or `SwordServiceProvider::new().dump(true)` under Laravel);
+- an environment of `local` or `testing`.
+
+Otherwise `@dump(...)` renders nothing and its argument is not evaluated, so a forgotten `@dump(user.password)` in a production build neither shows nor reads the value. Enabling the feature through feature unification therefore changes nothing at runtime.
+
+Redaction is by allowlist, at capture. Scalars and sequences show as they are; a map shows only the fields named in the second argument, applied at every depth, and the rest are counted as `… N fields not listed`, never named or shown:
+
+```html
+@dump(user, ['id', 'name'])
+```
+
+Output is bounded: six levels, 50 entries per list or map, 200 characters per string and 8 KiB in all. Values are never logged. `@dd` is a syntax error, because stopping a render halfway has no useful meaning with sections, fragments and stacks. For anything else use Rust debugging or `tracing`.
+
 ## Tracing
 
 Sword emits `tracing` spans and events at `DEBUG` level and never initializes a subscriber; the host owns filtering and export. Every render opens a `sword.render` span with `view` (the logical template name) and `source` (`string`, `file`, or `laravel`). Events inside it carry only these fields:

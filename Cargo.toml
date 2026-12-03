@@ -13,6 +13,9 @@ rust-version = "1.95"
 [features]
 default = []
 laravel = ["dep:laravel", "laravel/minijinja"]
+# Development-only `@dump`. Compiled out by default; also needs `Config::dump(true)` and a
+# `local` or `testing` environment at runtime.
+dump = []
 
 [dependencies]
 minijinja = { version = "2", features = ["loader", "stacker", "preserve_order", "loop_controls"] }
