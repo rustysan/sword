@@ -1,12 +1,38 @@
 //! Laravel Rust integration. Register [`SwordServiceProvider`] during bootstrap.
-use laravel::container::Registrar;
+use laravel::config::{Config, Env, Section};
+use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::view::{Engine, Html, Template, TemplateError};
+
+/// Settings read from the environment when the application starts.
+///
+/// The provider registers this section, so an application can override it in `with_config`:
+///
+/// ```ignore
+/// .with_config(|config, _| {
+///     config.section_mut::<SwordSettings>().cache_capacity = 256;
+/// })
+/// ```
+///
+/// Values given to the provider itself ([`SwordServiceProvider::with_cache_capacity`] and
+/// `dump`) win over this section.
+#[derive(Debug, Clone, Section)]
+pub struct SwordSettings {
+    /// Maximum number of cached templates (`SWORD_CACHE_CAPACITY`), capped at
+    /// [`MAX_CACHE_CAPACITY`](crate::MAX_CACHE_CAPACITY); zero disables caching.
+    #[env("SWORD_CACHE_CAPACITY", default = 128)]
+    pub cache_capacity: usize,
+    /// Whether `@dump` is enabled (`SWORD_DUMP`). It does nothing unless the `dump` Cargo
+    /// feature is on, and it stops the application booting outside a `local` or `testing`
+    /// environment.
+    #[env("SWORD_DUMP", default = false)]
+    pub dump: bool,
+}
 
 /// Registers the Sword engine for `.sword.html` views.
 ///
 /// Each provider owns its cache and its typed components, so two applications in one
-/// process share nothing.
+/// process share nothing. Settings come from [`SwordSettings`]; builder methods override them.
 ///
 /// ```ignore
 /// providers.add(SwordServiceProvider::new().component::<Alert>("alert")?);
@@ -15,7 +41,8 @@ use laravel::view::{Engine, Html, Template, TemplateError};
 pub struct SwordServiceProvider {
     cache: std::sync::Arc<crate::cache::Cache>,
     components: std::sync::Arc<crate::component::Components>,
-    dump: bool,
+    capacity: Option<usize>,
+    dump: Option<bool>,
 }
 
 impl Default for SwordServiceProvider {
@@ -31,7 +58,8 @@ impl SwordServiceProvider {
         Self {
             cache: std::sync::Arc::new(crate::cache::Cache::new(128, components.clone())),
             components,
-            dump: false,
+            capacity: None,
+            dump: None,
         }
     }
 
@@ -39,17 +67,17 @@ impl SwordServiceProvider {
     /// renders nothing unless the application's environment is `local` or `testing`.
     #[cfg(feature = "dump")]
     pub fn dump(mut self, enabled: bool) -> Self {
-        self.dump = enabled;
+        self.dump = Some(enabled);
         self
     }
 
     /// Set the maximum number of cached templates, capped at
     /// [`MAX_CACHE_CAPACITY`](crate::MAX_CACHE_CAPACITY); zero disables caching.
     pub fn with_cache_capacity(mut self, capacity: usize) -> Self {
-        self.cache = std::sync::Arc::new(crate::cache::Cache::new(
-            capacity.min(crate::MAX_CACHE_CAPACITY),
-            self.components.clone(),
-        ));
+        let capacity = capacity.min(crate::MAX_CACHE_CAPACITY);
+        self.cache =
+            std::sync::Arc::new(crate::cache::Cache::new(capacity, self.components.clone()));
+        self.capacity = Some(capacity);
         self
     }
 
@@ -75,15 +103,56 @@ impl SwordServiceProvider {
     }
 }
 
+impl SwordServiceProvider {
+    /// Whether `@dump` was asked for, by the builder or by the final settings.
+    fn dump_requested(&self, config: &Config) -> bool {
+        self.dump
+            .unwrap_or_else(|| config.section::<SwordSettings>().dump)
+    }
+}
+
 impl ServiceProvider for SwordServiceProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        config.discover(env!("CARGO_CRATE_NAME"), env);
+    }
+
     fn register(&self, app: &mut Registrar) {
+        if self.capacity.is_none() {
+            let wanted = app.config().section::<SwordSettings>().cache_capacity;
+            self.cache
+                .set_capacity(wanted.min(crate::MAX_CACHE_CAPACITY));
+        }
+        let dump = self.dump_requested(app.config());
         app.views().engine(
             "sword.html",
             SwordEngine {
                 cache: self.cache.clone(),
-                dump: self.dump,
+                dump,
             },
         );
+    }
+
+    /// Refuse to start with `@dump` enabled outside a development environment, rather than
+    /// silently rendering nothing.
+    async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        #[cfg(feature = "dump")]
+        {
+            let config = app.config();
+            let environment = config.app.env.as_str();
+            if self.dump_requested(config) && !crate::dump::development(environment) {
+                return Err(laravel::abort_with(
+                    500,
+                    format!(
+                        "@dump is enabled but the environment is `{environment}`; \
+                         it only runs in `local` or `testing`. Disable it (SWORD_DUMP or \
+                         SwordServiceProvider::dump) outside development."
+                    ),
+                ));
+            }
+        }
+        #[cfg(not(feature = "dump"))]
+        let _ = app;
+        Ok(())
     }
 }
 

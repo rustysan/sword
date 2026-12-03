@@ -6,7 +6,7 @@ weight: 9
 `@dump(value, ['field', ...])` prints a value in an escaped `<pre class="sword-dump">` so a template can be debugged without leaving the page. It is development tooling with several independent switches, all of which must be on:
 
 - the `dump` Cargo feature, which is off by default and compiles the collector out of normal builds;
-- `Config::builder().dump(true)` (or `SWORD_DUMP=1` with `Config::from_env()`, or `SwordServiceProvider::new().dump(true)` under Laravel);
+- `Config::builder().dump(true)` (or `SWORD_DUMP=1` with `Config::from_env()`; under Laravel, `SWORD_DUMP=true` or `SwordServiceProvider::new().dump(true)`, and the application refuses to boot if that is set outside `local` or `testing`);
 - an environment of `local` or `testing`.
 
 Otherwise `@dump(...)` renders nothing and its argument is not evaluated, so a forgotten `@dump(user.password)` in a production build neither shows nor reads the value. Enabling the feature through feature unification therefore changes nothing at runtime.
