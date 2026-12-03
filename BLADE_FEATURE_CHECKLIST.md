@@ -25,10 +25,10 @@ Sword expressions use `name` and `user.email`, not PHP's `$name` and `$user->ema
 - [x] **Supported:** `@isset` / `@endisset` check for a defined, non-null value. An evaluated missing base in a nested lookup remains an error.
 - [x] **Supported:** standalone `@empty` / `@endempty` checks missing or false values under Sword truthiness; `@empty` also serves as the `@forelse` branch.
 - [x] **Supported:** `@switch(expr)`, `@case(value)`, `@default`, and `@endswitch`, with Blade's fallthrough and `@break` / `@break(condition)`. Cases compare with Sword equality (`1` does not equal `"1"`), `@default` must be last, and `@break` must be directly inside a case. `@continue` inside a switch continues the enclosing loop, where PHP treats it as `break`.
-- [ ] **Partial:** `@auth` / `@endauth` and `@guest` / `@endguest` are unavailable; pass an authentication boolean from Rust and use `@if`.
-- [ ] **Partial:** `@can`, `@elsecan`, and `@endcan` are unavailable; authorize in Rust and pass the result to the view.
-- [ ] **Partial:** `@cannot`, `@elsecannot`, and `@endcannot` are unavailable; authorize in Rust and pass the result to the view.
-- [ ] **Partial:** `@canany`, `@elsecanany`, and `@endcanany` are unavailable; authorize in Rust and pass the result to the view.
+- [x] **Supported (data-driven):** `@auth` / `@elseauth` / `@endauth` and `@guest` / `@elseguest` / `@endguest`, with an optional quoted guard, matching Blade byte for byte in the `access` fixture. They read the `auth` view data, an `AuthContext` the handler fills; see the README's Authentication and authorization section. A missing `auth` or unrecorded guard is a render error.
+- [x] **Supported (data-driven):** `@can` / `@elsecan` / `@endcan`. `@can('ability')` and `@can('ability', subject)` look up an outcome the handler recorded with `AuthContext::ability` or `ability_for`; the subject is a string or integer such as a record id, not a model. Unrecorded checks are render errors, never allow or deny.
+- [x] **Supported (data-driven):** `@cannot` / `@elsecannot` / `@endcannot`, the negation of `@can` with the same recorded outcomes.
+- [x] **Supported (data-driven):** `@canany([...])` / `@elsecanany` / `@endcanany`, true when any listed ability is allowed; every listed ability must be recorded.
 - [ ] **Partial:** `@env` / `@endenv` and `@production` / `@endproduction` are unavailable; pass the needed environment value or boolean from Rust.
 - [ ] **Partial:** `@session` / `@endsession` and `@context` / `@endcontext` are unavailable; read the required value in Rust and pass it to the view.
 

@@ -48,8 +48,8 @@ Acceptance: add paired Blade comparisons where the semantics match; use Sword-sp
 
 First inspect the bundled documentation and source of the pinned `laravel-rust` release for each API and request-context capability.
 
-- [ ] Add `@auth`, `@guest`, and guard selection only where authentication context is available.
-- [ ] Add `@can`, `@cannot`, and `@canany` and their supported `@else...` forms using the host's authorization facilities. Document ability and argument syntax.
+- [x] `@auth`, `@guest` and guard selection. Finding: laravel-rust 0.1.0 and 0.1.4 give a view engine no user, guard or gate, and their authorization is asynchronous and typed, so the engine cannot run it. Decision: the directives read an `AuthContext` that the handler passes as the view data `auth`.
+- [x] `@can`, `@cannot`, `@canany` and their `@else...` forms, over outcomes the handler recorded with the real policies. Syntax: `@can('ability')` or `@can('ability', subject)` with a string or integer subject; no model arguments. See the README.
 - [ ] Add `@env`, `@production`, `@session`, and `@context` only where the host exposes suitable typed values. Define missing-value and nested scope behavior.
 - [ ] Investigate `@vite` using the host's actual asset API. Document development and production behavior and any missing hooks.
 - [ ] Evaluate `@inject` as a Rust-native, typed integration. Prefer resolving services in handlers or explicitly registered typed view data; do not introduce a PHP-style string service locator into the framework-neutral engine.

@@ -41,7 +41,38 @@ $container->instance('blade.compiler', $compiler);
 $container->instance('files', $files);
 $container->instance('config', new \Illuminate\Config\Repository(['view' => ['compiled' => $cache]]));
 
+function auth() {
+    return new class {
+        public function guard($name = null) {
+            return new class($name) {
+                public function __construct(private $name) {}
+                public function check(): bool { return $this->name === null || $this->name === 'api'; }
+                public function guest(): bool { return ! $this->check(); }
+            };
+        }
+    };
+}
+$container->instance(\Illuminate\Contracts\Auth\Access\Gate::class, new class {
+    private function one($ability, $arguments = []): bool {
+        $arguments = (array) $arguments;
+        return match ($ability) {
+            'create' => true,
+            'purge' => false,
+            'update' => ($arguments[0] ?? null) === 7,
+        };
+    }
+    public function check($ability, $arguments = []) { return $this->one($ability, $arguments); }
+    public function denies($ability, $arguments = []) { return ! $this->one($ability, $arguments); }
+    public function any($abilities, $arguments = []) {
+        foreach ((array) $abilities as $ability) {
+            if ($this->one($ability, $arguments)) { return true; }
+        }
+        return false;
+    }
+});
+
 $cases = [
+    'access' => ['post' => ['id' => 7], 'rows' => [['id' => 7], ['id' => 8]]],
     'stacks-depth' => [],
     'stacks-page' => ['name' => '<Ada>', 'show' => false],
     'stacks-order' => [],

@@ -15,10 +15,14 @@ fn blade_reference_cases_match_byte_for_byte() {
             .build()
             .unwrap(),
     );
-    let cases: [(&str, Value); 27] = [
+    let cases: [(&str, Value); 28] = [
         (
             "page",
             json!({"customer":"<Ada>","title":"Caller title","level":"urgent"}),
+        ),
+        (
+            "access",
+            json!({"post":{"id":7},"rows":[{"id":7},{"id":8}],"auth":rust_avel_sword::AuthContext::authenticated().guard("admin",false).guard("api",true).ability("create",true).ability("purge",false).ability_for("update",7,true).ability_for("update",8,false)}),
         ),
         ("stacks-depth", json!({})),
         ("stacks-page", json!({"name":"<Ada>","show":false})),

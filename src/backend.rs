@@ -161,6 +161,9 @@ pub(crate) fn render_with_loader(
     env.add_function("__sword_aware_chain", aware_chain);
     env.add_function("__sword_aware_get", aware_get);
     env.add_function("__sword_none_exist", none_exist);
+    env.add_function("__sword_auth_check", auth_check);
+    env.add_function("__sword_can", can);
+    env.add_function("__sword_can_any", can_any);
     let existing = Arc::clone(&loader);
     env.add_function(
         "__sword_exists",
@@ -924,6 +927,106 @@ fn to_value(value: serde_json::Value) -> Result<Value, Error> {
                 .collect::<Result<Vec<_>, Error>>()?,
         ),
     })
+}
+
+fn auth_error(message: &str) -> minijinja::Error {
+    minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, message.to_owned())
+}
+
+/// Read one boolean the handler recorded in the `auth` view data. A missing context or entry
+/// is an error, never a default, so a forgotten check cannot open or close a section.
+fn recorded(auth: &Value, path: &[&str], what: &str) -> Result<bool, minijinja::Error> {
+    if auth.is_undefined() || auth.is_none() {
+        return Err(auth_error(
+            "no auth context: pass a rust_avel_sword::AuthContext as the view data `auth`",
+        ));
+    }
+    if auth.kind() != minijinja::value::ValueKind::Map {
+        return Err(auth_error("the view data `auth` is not an AuthContext"));
+    }
+    let mut value = auth.clone();
+    for key in path {
+        if value.is_undefined() {
+            break;
+        }
+        value = value
+            .get_item(&Value::from(*key))
+            .map_err(|_| auth_error("the view data `auth` is not an AuthContext"))?;
+    }
+    if value.is_undefined() {
+        return Err(auth_error(&format!(
+            "{what} was not recorded in the auth context"
+        )));
+    }
+    match value.kind() {
+        minijinja::value::ValueKind::Bool => Ok(value.is_true()),
+        _ => Err(auth_error("the view data `auth` is not an AuthContext")),
+    }
+}
+
+/// `@auth` and `@guest`: the default guard, or a named one.
+fn auth_check(auth: Value, guard: Option<String>) -> Result<bool, minijinja::Error> {
+    match guard {
+        None => recorded(&auth, &["authenticated"], "authentication"),
+        Some(guard) => recorded(&auth, &["guards", &guard], &format!("guard `{guard}`")),
+    }
+}
+
+/// A subject is the string or integer a template passes to `@can('ability', subject)`.
+fn subject_key(subject: &Value) -> Result<String, minijinja::Error> {
+    if let Some(text) = subject.as_str() {
+        return Ok(text.to_owned());
+    }
+    subject
+        .as_i64()
+        .map(|number| number.to_string())
+        .ok_or_else(|| auth_error("an ability's subject must be a string or an integer"))
+}
+
+fn ability_allowed(
+    auth: &Value,
+    ability: &str,
+    subject: &Option<Value>,
+) -> Result<bool, minijinja::Error> {
+    match subject {
+        None => recorded(
+            auth,
+            &["abilities", ability],
+            &format!("ability `{ability}`"),
+        ),
+        Some(subject) if subject.is_none() => recorded(
+            auth,
+            &["abilities", ability],
+            &format!("ability `{ability}`"),
+        ),
+        Some(subject) => {
+            let key = subject_key(subject)?;
+            recorded(
+                auth,
+                &["subjects", ability, &key],
+                &format!("ability `{ability}` for that subject"),
+            )
+        }
+    }
+}
+
+/// `@can`, `@cannot`, `@elsecan` and `@elsecannot`.
+fn can(auth: Value, ability: String, subject: Option<Value>) -> Result<bool, minijinja::Error> {
+    ability_allowed(&auth, &ability, &subject)
+}
+
+/// `@canany` and `@elsecanany`: true when any listed ability is allowed. Every ability must
+/// have been recorded, even after one that allows.
+fn can_any(
+    auth: Value,
+    abilities: Vec<String>,
+    subject: Option<Value>,
+) -> Result<bool, minijinja::Error> {
+    let mut any = false;
+    for ability in &abilities {
+        any |= ability_allowed(&auth, ability, &subject)?;
+    }
+    Ok(any)
 }
 
 #[cfg(test)]

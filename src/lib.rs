@@ -1,4 +1,5 @@
 //! Standalone, Blade-inspired HTML templates.
+mod auth;
 mod backend;
 mod cache;
 mod component;
@@ -6,6 +7,7 @@ mod config;
 mod error;
 mod parser;
 mod source_map;
+pub use auth::AuthContext;
 pub use cache::CacheStats;
 pub use component::{Component, ComponentError, Html};
 pub use config::{

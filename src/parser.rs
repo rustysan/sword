@@ -271,6 +271,19 @@ fn with_bindings(pairs: &[(String, String)]) -> (String, &'static str) {
     }
 }
 
+/// Openers whose branch may continue with `@else`, `@elseif` and the `@else...` forms.
+const BRANCHING: &[&str] = &[
+    "if",
+    "isset",
+    "empty_check",
+    "unless",
+    "auth",
+    "guest",
+    "can",
+    "cannot",
+    "canany",
+];
+
 /// The source of `@foreach`, `@forelse` and `@each`: an expression, or an integer range
 /// written like Rust's, `a..b` (without `b`) or `a..=b` (with `b`).
 ///
@@ -1306,6 +1319,15 @@ impl<'a> Translator<'a> {
                 self.attribute(d)?
             }
             "isset" | "endisset" | "endempty" | "unless" | "endunless" => self.conditions(d)?,
+            "auth" | "guest" | "elseauth" | "elseguest" | "endauth" | "endguest" | "endcan"
+            | "endcannot" | "endcanany"
+                if !d.glued =>
+            {
+                self.access(d)?
+            }
+            "can" | "cannot" | "canany" | "elsecan" | "elsecannot" | "elsecanany" if d.has_args => {
+                self.access(d)?
+            }
             "empty" => self.conditions(d)?,
             "include" => self.includes(d)?,
             "includeIf" | "includeWhen" | "includeUnless" | "includeFirst" | "each"
@@ -1353,7 +1375,7 @@ impl<'a> Translator<'a> {
                         expression(name, source, i, arg)?;
                         if !matches!(
                             self.stack.last(),
-                            Some(("if" | "isset" | "empty_check" | "unless", false))
+                            Some((kind, false)) if BRANCHING.contains(kind)
                         ) {
                             return Err(error(name, source, i, "unexpected @elseif"));
                         }
@@ -1395,7 +1417,7 @@ impl<'a> Translator<'a> {
             "else" | "empty" => {
                 // Blade lets `@else` follow `@if`, `@isset`, `@empty(...)` and `@unless`.
                 let allowed: &[&str] = if dir == "else" {
-                    &["if", "isset", "empty_check", "unless"]
+                    BRANCHING
                 } else {
                     &["forelse"]
                 };
@@ -1660,6 +1682,108 @@ impl<'a> Translator<'a> {
                 self.out.push_str("{% endif %}");
             }
             _ => unreachable!("routed by directive()"),
+        }
+        Ok(end)
+    }
+
+    /// `@auth`, `@guest` and the `@can` family, read from the `auth` view data.
+    fn access(&mut self, d: Directive) -> Result<usize, Error> {
+        let (name, source) = (self.name, self.source);
+        let (dir, i, mut end) = (d.name, d.start, d.end);
+        let arguments = if d.has_args && !dir.starts_with("end") {
+            let (arg, next) = argument(name, source, end)?;
+            end = next;
+            Some(arg)
+        } else {
+            None
+        };
+        let split = |arg: &str, most: usize| -> Result<Vec<String>, Error> {
+            let parts =
+                split_list(arg).ok_or_else(|| error(name, source, i, "malformed argument list"))?;
+            if parts.len() > most {
+                return Err(error(name, source, i, "too many arguments"));
+            }
+            parts
+                .into_iter()
+                .map(|part| {
+                    let part = part.trim();
+                    expression(name, source, i, part)?;
+                    Ok(part.to_owned())
+                })
+                .collect()
+        };
+        // The condition each opener or `@else...` form tests.
+        let condition = match dir {
+            "auth" | "guest" | "elseauth" | "elseguest" => {
+                let guard = match arguments {
+                    Some(arg) => split(arg, 1)?.pop().ok_or_else(|| {
+                        error(name, source, i, &format!("@{dir} expects a guard name"))
+                    })?,
+                    None => "none".to_owned(),
+                };
+                let check = format!("__sword_auth_check(auth, {guard})");
+                Some(if dir.ends_with("guest") {
+                    format!("not {check}")
+                } else {
+                    check
+                })
+            }
+            "can" | "cannot" | "elsecan" | "elsecannot" | "canany" | "elsecanany" => {
+                let arg = arguments.unwrap_or_default();
+                let parts = split(arg, 2)?;
+                let (subject, first) = match parts.as_slice() {
+                    [first] => ("none", first.as_str()),
+                    [first, subject] => (subject.as_str(), first.as_str()),
+                    _ => {
+                        return Err(error(
+                            name,
+                            source,
+                            i,
+                            &format!("@{dir} expects an ability"),
+                        ));
+                    }
+                };
+                let any = dir.ends_with("any");
+                let check = if any {
+                    format!("__sword_can_any(auth, {first}, {subject})")
+                } else {
+                    format!("__sword_can(auth, {first}, {subject})")
+                };
+                Some(if dir.ends_with("cannot") {
+                    format!("not {check}")
+                } else {
+                    check
+                })
+            }
+            _ => None,
+        };
+        match (dir, condition) {
+            ("auth" | "guest" | "can" | "cannot" | "canany", Some(condition)) => {
+                self.stack.push((
+                    match dir {
+                        "auth" => "auth",
+                        "guest" => "guest",
+                        "can" => "can",
+                        "cannot" => "cannot",
+                        _ => "canany",
+                    },
+                    false,
+                ));
+                self.out.push_str(&format!("{{% if {condition} %}}"));
+            }
+            (_, Some(condition)) => {
+                if !matches!(self.stack.last(), Some((kind, false)) if BRANCHING.contains(kind)) {
+                    return Err(error(name, source, i, &format!("unexpected @{dir}")));
+                }
+                self.out.push_str(&format!("{{% elif {condition} %}}"));
+            }
+            (closing, None) => {
+                let expected = closing.trim_start_matches("end");
+                if !matches!(self.stack.pop(), Some((kind, _)) if kind == expected) {
+                    return Err(error(name, source, i, &format!("unexpected @{closing}")));
+                }
+                self.out.push_str("{% endif %}");
+            }
         }
         Ok(end)
     }

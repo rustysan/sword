@@ -527,3 +527,36 @@ async fn typed_components_and_caches_are_per_provider() {
     std::fs::remove_dir_all(typed_root).ok();
     std::fs::remove_dir_all(plain_root).ok();
 }
+
+#[tokio::test]
+async fn auth_context_crosses_the_view_boundary() {
+    let root = std::env::temp_dir().join(format!("sword-auth-app-{}", std::process::id()));
+    let views = root.join("resources/views");
+    std::fs::create_dir_all(&views).unwrap();
+    std::fs::write(
+        views.join("page.sword.html"),
+        "@auth hi @else bye @endauth|@can('edit', 3) edit @else no @endcan",
+    )
+    .unwrap();
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider::new());
+        })
+        .create();
+    let auth = rust_avel_sword::AuthContext::authenticated().ability_for("edit", 3, true);
+    let missing = app
+        .scope(async || view("page", data! {}).render().unwrap_err().to_string())
+        .await;
+    let rendered = app
+        .scope(async || {
+            view("page", data! { auth => auth })
+                .render()
+                .unwrap()
+                .into_string()
+        })
+        .await;
+    std::fs::remove_dir_all(&root).ok();
+    assert!(missing.contains("no auth context"), "{missing}");
+    assert_eq!(rendered, " hi | edit ");
+}
