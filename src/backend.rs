@@ -185,6 +185,40 @@ pub(crate) fn render_with_loader(
             host_value(context_host.context(&key))
         },
     );
+    let vite_host = Arc::clone(&host);
+    env.add_function(
+        "__sword_vite",
+        move |entries: Value| -> Result<Value, minijinja::Error> {
+            let entries = match entries.as_str() {
+                Some(entry) => vec![entry.to_owned()],
+                None => entries
+                    .try_iter()
+                    .ok()
+                    .and_then(|items| {
+                        items
+                            .map(|item| item.as_str().map(str::to_owned))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .ok_or_else(|| {
+                        auth_error("@vite expects an entry path or a list of entry paths")
+                    })?,
+            };
+            let tags = vite_host
+                .vite(&entries)
+                .map_err(|message| auth_error(&message))?;
+            Ok(Value::from_safe_string(tags))
+        },
+    );
+    let refresh_host = Arc::clone(&host);
+    env.add_function(
+        "__sword_vite_refresh",
+        move || -> Result<Value, minijinja::Error> {
+            let markup = refresh_host
+                .vite_react_refresh()
+                .map_err(|message| auth_error(&message))?;
+            Ok(Value::from_safe_string(markup))
+        },
+    );
     env.add_function("__sword_auth_check", auth_check);
     env.add_function("__sword_can", can);
     env.add_function("__sword_can_any", can_any);

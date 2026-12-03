@@ -11,6 +11,10 @@ pub(crate) trait Host: Send + Sync {
     fn session(&self, key: &str) -> Result<Option<Value>, String>;
     /// The context value for `key`, as for [`Host::session`].
     fn context(&self, key: &str) -> Result<Option<Value>, String>;
+    /// The asset tags of Vite entry points: trusted markup.
+    fn vite(&self, entries: &[String]) -> Result<String, String>;
+    /// React Fast Refresh's preamble, or nothing.
+    fn vite_react_refresh(&self) -> Result<String, String>;
 }
 
 /// The host of a standalone [`crate::Sword`], which has an environment and nothing else.
@@ -27,5 +31,11 @@ impl Host for Standalone {
     }
     fn context(&self, _: &str) -> Result<Option<Value>, String> {
         Err("no context is available; @context needs the Laravel adapter".to_owned())
+    }
+    fn vite(&self, _: &[String]) -> Result<String, String> {
+        Err("@vite needs the Laravel adapter, which knows where the Vite build is".to_owned())
+    }
+    fn vite_react_refresh(&self) -> Result<String, String> {
+        Err("@viteReactRefresh needs the Laravel adapter".to_owned())
     }
 }

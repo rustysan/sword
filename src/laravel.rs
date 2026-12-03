@@ -102,6 +102,20 @@ impl crate::host::Host for LaravelHost {
         }
         Ok(laravel::context::get::<serde_json::Value>(key))
     }
+
+    fn vite(&self, entries: &[String]) -> Result<String, String> {
+        if laravel::context::Context::current().is_none() {
+            return Err("@vite needs the application, which is not running".to_owned());
+        }
+        Ok(laravel::view::vite(entries).into_string())
+    }
+
+    fn vite_react_refresh(&self) -> Result<String, String> {
+        if laravel::context::Context::current().is_none() {
+            return Err("@viteReactRefresh needs the application, which is not running".to_owned());
+        }
+        Ok(laravel::view::vite_react_refresh().into_string())
+    }
 }
 
 struct SwordEngine {

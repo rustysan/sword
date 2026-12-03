@@ -1326,7 +1326,8 @@ impl<'a> Translator<'a> {
             {
                 self.host_values(d)?
             }
-            "session" | "context" if d.has_args => self.host_values(d)?,
+            "session" | "context" | "vite" if d.has_args => self.host_values(d)?,
+            "viteReactRefresh" if !d.glued => self.host_values(d)?,
             "auth" | "guest" | "elseauth" | "elseguest" | "endauth" | "endguest" | "endcan"
             | "endcannot" | "endcanany"
                 if !d.glued =>
@@ -1712,6 +1713,24 @@ impl<'a> Translator<'a> {
                 self.out
                     .push_str(&format!("{{% if __sword_env({}) %}}", arg.trim()));
             }
+            "vite" => {
+                let (arg, next) = argument(name, source, end)?;
+                end = next;
+                let parts = split_list(arg)
+                    .filter(|parts| parts.len() == 1 && !parts[0].trim().is_empty())
+                    .ok_or_else(|| {
+                        error(
+                            name,
+                            source,
+                            i,
+                            "@vite takes an entry or a list of entries; a build directory is not supported",
+                        )
+                    })?;
+                expression(name, source, i, parts[0].trim())?;
+                self.out
+                    .push_str(&format!("{{{{ __sword_vite({}) }}}}", parts[0].trim()));
+            }
+            "viteReactRefresh" => self.out.push_str("{{ __sword_vite_refresh() }}"),
             "production" => {
                 self.stack.push(("production", false));
                 self.out.push_str("{% if __sword_env(\"production\") %}");

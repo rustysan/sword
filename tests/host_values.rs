@@ -126,3 +126,24 @@ fn text_stays_text() {
         "me@env.com me@production.net @session @context"
     );
 }
+
+#[test]
+fn vite_needs_the_adapter_and_checks_its_arguments() {
+    for source in ["@vite('a.js')", "@viteReactRefresh"] {
+        let error = render("local", source).unwrap_err().to_string();
+        assert!(
+            error.contains("needs the Laravel adapter"),
+            "{source}: {error}"
+        );
+    }
+    for source in ["@vite('a.js', 'build')", "@vite()", "@vite(['a'], 'dir')"] {
+        assert!(
+            matches!(render("local", source), Err(Error::Syntax { .. })),
+            "{source}"
+        );
+    }
+    assert_eq!(
+        render("local", "me@viteReactRefresh.dev").unwrap(),
+        "me@viteReactRefresh.dev"
+    );
+}

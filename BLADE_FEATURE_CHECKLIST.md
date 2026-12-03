@@ -96,7 +96,7 @@ Nested loops restore the outer loop's metadata. In an `@empty` branch, `loop` re
 - [x] **Supported:** `@error('field')` / `@enderror` exposes `message`; named bags such as `@error('email', 'login')` are also supported.
 - [x] **Supported:** `@class([...])` and `@style([...])` take quoted literals, each optionally followed by `=> condition`, and render a complete, escaped `class="..."` or `style="..."` attribute. Styles end with `;` and are space-separated, as in Blade. Component attribute merging is available through `attributes.merge(...)`.
 - [x] **Supported:** `@checked`, `@selected`, `@disabled`, `@readonly`, and `@required` output their attribute when the condition is truthy.
-- [ ] **Partial:** `@vite([...])` is unavailable; supply asset URLs or tags through the application integration.
+- [x] **Supported (Laravel adapter only):** `@vite('entry')`, `@vite([...])` and `@viteReactRefresh` print the framework's trusted asset tags (dev server through `public/hot`, otherwise the built manifest). Not supported: Blade's second argument, a build directory, and the CSP nonce helper. Standalone engines have no Vite integration; `@vite` there is a render error.
 - [ ] **Not applicable:** `@use` imports of PHP classes, functions, or constants. A Rust-native integration would use typed Rust APIs or a separately designed compile-time mechanism.
 - [ ] **Partial:** `@inject` is unavailable; resolve services in Rust and pass the needed data to the view.
 - [ ] **Not applicable:** `@php` / `@endphp` and inline `@php(...)`; Sword does not execute PHP. A possible Rust-native alternative is discussed in the roadmap.

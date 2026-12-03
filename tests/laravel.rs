@@ -608,3 +608,72 @@ async fn env_session_and_context_match_blade_through_the_adapter() {
         "{body}"
     );
 }
+
+fn vite_app(name: &str, hot: bool) -> (Application, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("sword-vite-{}-{name}", std::process::id()));
+    let views = root.join("resources/views");
+    std::fs::create_dir_all(&views).unwrap();
+    std::fs::create_dir_all(root.join("public/build")).unwrap();
+    std::fs::write(
+        views.join("page.sword.html"),
+        "@viteReactRefresh|@vite(['resources/js/app.js', 'resources/css/app.css'])|@vite(entry)",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("public/build/manifest.json"),
+        r#"{
+          "resources/js/app.js": {"file": "assets/app-abc.js", "isEntry": true, "src": "resources/js/app.js", "css": ["assets/app-def.css"]},
+          "resources/css/app.css": {"file": "assets/site-123.css", "isEntry": true, "src": "resources/css/app.css"}
+        }"#,
+    )
+    .unwrap();
+    if hot {
+        std::fs::write(root.join("public/hot"), "http://localhost:5173").unwrap();
+    }
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(SwordServiceProvider::new());
+        })
+        .create();
+    (app, root)
+}
+
+#[tokio::test]
+async fn vite_renders_trusted_asset_tags_from_the_manifest_and_the_dev_server() {
+    let (built, built_root) = vite_app("built", false);
+    let html = built
+        .scope(async || {
+            view("page", data! { entry => "resources/js/app.js" })
+                .render()
+                .unwrap()
+                .into_string()
+        })
+        .await;
+    std::fs::remove_dir_all(built_root).ok();
+    assert!(html.contains("<link rel=\"stylesheet\" href=\""), "{html}");
+    assert!(
+        html.contains("assets/app-abc.js") && html.contains("assets/site-123.css"),
+        "{html}"
+    );
+    assert!(html.contains("<script type=\"module\""), "{html}");
+
+    let (hot, hot_root) = vite_app("hot", true);
+    let html = hot
+        .scope(async || {
+            view("page", data! { entry => "resources/js/app.js" })
+                .render()
+                .unwrap()
+                .into_string()
+        })
+        .await;
+    std::fs::remove_dir_all(hot_root).ok();
+    assert!(
+        html.contains("http://localhost:5173/@vite/client"),
+        "{html}"
+    );
+    assert!(
+        html.contains("http://localhost:5173/resources/js/app.js"),
+        "{html}"
+    );
+}
