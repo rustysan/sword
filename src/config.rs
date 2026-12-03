@@ -202,16 +202,27 @@ impl ConfigBuilder {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConfigError {
+    /// No template root was configured.
     #[error("at least one template root is required")]
     NoRoots,
+    /// A template root is an empty path.
     #[error("template roots must not be empty paths")]
     EmptyRoot,
+    /// The cache capacity is above [`MAX_CACHE_CAPACITY`].
     #[error("cache capacity {value} exceeds the maximum of {max}")]
-    CacheCapacityTooLarge { value: usize, max: usize },
+    CacheCapacityTooLarge {
+        /// The requested capacity.
+        value: usize,
+        /// The largest allowed capacity.
+        max: usize,
+    },
+    /// The environment name is not 1 to 64 letters, digits, `_`, `-` or `.`.
     #[error("the environment name must be 1 to 64 letters, digits, `_`, `-` or `.`")]
     InvalidEnvironment,
+    /// An environment variable (named here) is not valid unicode.
     #[error("{0} must be valid unicode")]
     NotUnicode(&'static str),
+    /// An environment variable (named here) is not a non-negative whole number.
     #[error("{0} must be a non-negative whole number")]
     NotANumber(&'static str),
 }
