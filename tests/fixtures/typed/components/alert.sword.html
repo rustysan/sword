@@ -1,0 +1,1 @@
+<div {{ attributes.merge(['class' => 'alert']) }}><strong>{{ label }}</strong>@if(dismissible)<button>x</button>@endif{{ slot }}@if(message)<p>{{ message }}</p>@endif</div>

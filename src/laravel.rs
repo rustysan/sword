@@ -3,28 +3,82 @@ use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 use laravel::view::{Engine, Html, Template, TemplateError};
 
-static CACHE: std::sync::OnceLock<std::sync::Arc<crate::cache::Cache>> = std::sync::OnceLock::new();
-
-fn cache() -> std::sync::Arc<crate::cache::Cache> {
-    CACHE
-        .get_or_init(|| std::sync::Arc::new(crate::cache::Cache::new(128)))
-        .clone()
-}
-
-/// Return statistics for the Laravel adapter's shared in-memory cache.
-pub fn cache_stats() -> crate::CacheStats {
-    cache().stats()
-}
-
 /// Registers the Sword engine for `.sword.html` views.
-pub struct SwordServiceProvider;
-impl ServiceProvider for SwordServiceProvider {
-    fn register(&self, app: &mut Registrar) {
-        app.views().engine("sword.html", SwordEngine);
+///
+/// Each provider owns its cache and its typed components, so two applications in one
+/// process share nothing.
+///
+/// ```ignore
+/// providers.add(SwordServiceProvider::new().component::<Alert>("alert")?);
+/// ```
+#[derive(Debug, Clone)]
+pub struct SwordServiceProvider {
+    cache: std::sync::Arc<crate::cache::Cache>,
+    components: std::sync::Arc<crate::component::Components>,
+}
+
+impl Default for SwordServiceProvider {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-struct SwordEngine;
+impl SwordServiceProvider {
+    /// A provider with the default 128-entry cache and no typed components.
+    pub fn new() -> Self {
+        let components = std::sync::Arc::new(crate::component::Components::default());
+        Self {
+            cache: std::sync::Arc::new(crate::cache::Cache::new(128, components.clone())),
+            components,
+        }
+    }
+
+    /// Set the maximum number of cached templates, capped at
+    /// [`MAX_CACHE_CAPACITY`](crate::MAX_CACHE_CAPACITY); zero disables caching.
+    pub fn with_cache_capacity(mut self, capacity: usize) -> Self {
+        self.cache = std::sync::Arc::new(crate::cache::Cache::new(
+            capacity.min(crate::MAX_CACHE_CAPACITY),
+            self.components.clone(),
+        ));
+        self
+    }
+
+    /// Register a typed component, as [`Sword::with_component`](crate::Sword::with_component)
+    /// does. This clears the provider's cache.
+    pub fn component<T: crate::Component>(
+        mut self,
+        name: &str,
+    ) -> Result<Self, crate::ComponentError> {
+        let mut components = (*self.components).clone();
+        components.register::<T>(name)?;
+        self.components = std::sync::Arc::new(components);
+        self.cache = std::sync::Arc::new(crate::cache::Cache::new(
+            self.cache.stats().capacity,
+            self.components.clone(),
+        ));
+        Ok(self)
+    }
+
+    /// Return statistics for this provider's in-memory cache.
+    pub fn cache_stats(&self) -> crate::CacheStats {
+        self.cache.stats()
+    }
+}
+
+impl ServiceProvider for SwordServiceProvider {
+    fn register(&self, app: &mut Registrar) {
+        app.views().engine(
+            "sword.html",
+            SwordEngine {
+                cache: self.cache.clone(),
+            },
+        );
+    }
+}
+
+struct SwordEngine {
+    cache: std::sync::Arc<crate::cache::Cache>,
+}
 impl Engine for SwordEngine {
     fn render(&self, template: &Template<'_>) -> laravel::Result<Html> {
         let source = template.source()?;
@@ -41,7 +95,7 @@ impl Engine for SwordEngine {
             data.insert("__sword_csrf".into(), session.token().into());
         }
         let finder = template.finder().clone();
-        let cache = cache();
+        let cache = self.cache.clone();
         // `View::with_html` markup arrives as strings in the merged data and must not be escaped.
         let trusted: Vec<String> = template
             .data_layers()

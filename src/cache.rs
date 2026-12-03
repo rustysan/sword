@@ -39,17 +39,24 @@ struct Inner {
 }
 
 #[derive(Debug)]
-pub(crate) struct Cache(Mutex<Inner>);
+pub(crate) struct Cache(Mutex<Inner>, Arc<crate::component::Components>);
 
 impl Cache {
-    pub fn new(capacity: usize) -> Self {
-        Self(Mutex::new(Inner {
-            entries: VecDeque::new(),
-            stats: CacheStats {
-                capacity,
-                ..CacheStats::default()
-            },
-        }))
+    pub fn new(capacity: usize, components: Arc<crate::component::Components>) -> Self {
+        Self(
+            Mutex::new(Inner {
+                entries: VecDeque::new(),
+                stats: CacheStats {
+                    capacity,
+                    ..CacheStats::default()
+                },
+            }),
+            components,
+        )
+    }
+
+    pub fn components(&self) -> Arc<crate::component::Components> {
+        Arc::clone(&self.1)
     }
 
     pub fn stats(&self) -> CacheStats {
@@ -86,7 +93,7 @@ impl Cache {
             hit = false,
             "sword cache"
         );
-        let translated = Arc::new(parser::translate(name, source)?);
+        let translated = Arc::new(parser::translate(name, source, &self.1)?);
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         inner.stats.translations += 1;
         if inner.stats.capacity > 0 {

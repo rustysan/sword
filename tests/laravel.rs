@@ -12,7 +12,7 @@ async fn sword_and_jinja_resolve_together() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .create();
     let (sword, jinja) = app
@@ -45,7 +45,7 @@ async fn csrf_uses_current_request_session() {
             ));
         })
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
@@ -76,7 +76,7 @@ async fn validation_errors_use_laravel_view_data() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .create();
     let html = app
@@ -100,7 +100,7 @@ async fn included_views_use_laravel_finder() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .create();
     let html = app
@@ -120,7 +120,7 @@ async fn component_views_use_laravels_finder() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .create();
     let html = app
@@ -143,7 +143,7 @@ async fn framework_finder_only_loads_taken_includes() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .create();
     app.scope(async || {
@@ -170,7 +170,7 @@ async fn bound_expression_errors_and_null_values_cross_the_laravel_boundary() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .create();
     app.scope(async || {
@@ -193,7 +193,7 @@ async fn nested_template_error_reports_its_original_file_and_line() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .create();
     app.scope(async || {
@@ -236,7 +236,7 @@ async fn flashed_named_form_errors_reach_normal_sword_views() {
             ));
         })
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
@@ -274,13 +274,15 @@ async fn normal_view_reuses_cache_and_reloads_nested_edits() {
     std::fs::create_dir_all(&views).unwrap();
     std::fs::write(views.join("page.sword.html"), "@include('child')").unwrap();
     std::fs::write(views.join("child.sword.html"), "Hello {{ name }}").unwrap();
+    let provider = SwordServiceProvider::new();
+    let registered = provider.clone();
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(registered);
         })
         .create();
-    let before = rust_avel_sword::laravel::cache_stats();
+    let before = provider.cache_stats();
     app.scope(async || {
         assert_eq!(
             view("page", data! {name => "Ada"})
@@ -296,9 +298,7 @@ async fn normal_view_reuses_cache_and_reloads_nested_edits() {
                 .into_string(),
             "Hello Sam"
         );
-        assert!(
-            rust_avel_sword::laravel::cache_stats().compiled_root_hits > before.compiled_root_hits
-        );
+        assert!(provider.cache_stats().compiled_root_hits > before.compiled_root_hits);
         std::fs::write(views.join("child.sword.html"), "changed {{ name }}").unwrap();
         assert_eq!(
             view("page", data! {name => "Ada"})
@@ -372,7 +372,7 @@ async fn adapter_renders_emit_a_span_without_request_data() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .create();
     // Process-wide: the Laravel application scope may render on another thread. This is the
@@ -397,7 +397,7 @@ fn fixture_app() -> Application {
     Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
-            providers.add(SwordServiceProvider);
+            providers.add(SwordServiceProvider::new());
         })
         .create()
 }
@@ -470,4 +470,60 @@ async fn include_family_resolves_through_the_framework_finder() {
         })
         .await;
     assert_eq!(rendered, "&lt;Ada&gt;\n|&lt;x&gt;\ny\n");
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Pill {
+    text: String,
+    #[serde(default)]
+    count: u32,
+}
+impl rust_avel_sword::Component for Pill {}
+
+fn typed_app(name: &str, typed: bool) -> (Application, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("sword-typed-app-{}-{name}", std::process::id()));
+    let views = root.join("resources/views");
+    std::fs::create_dir_all(views.join("components")).unwrap();
+    std::fs::write(
+        views.join("page.sword.html"),
+        "<x-pill text=\"a\" count=\"2\" />",
+    )
+    .unwrap();
+    std::fs::write(
+        views.join("components/pill.sword.html"),
+        "[{{ text }}:{{ count }}]",
+    )
+    .unwrap();
+    let mut provider = SwordServiceProvider::new();
+    if typed {
+        provider = provider.component::<Pill>("pill").unwrap();
+    }
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(move |providers| {
+            providers.add(provider);
+        })
+        .create();
+    (app, root)
+}
+
+#[tokio::test]
+async fn typed_components_and_caches_are_per_provider() {
+    let (typed, typed_root) = typed_app("typed", true);
+    let (plain, plain_root) = typed_app("plain", false);
+    // The literal `count="2"` is a string: the typed engine refuses it, while the engine
+    // without the registration still treats the tag as an anonymous component.
+    let typed_error = typed
+        .scope(async || view("page", data! {}).render().unwrap_err().to_string())
+        .await;
+    let plain_out = plain
+        .scope(async || view("page", data! {}).render().unwrap().into_string())
+        .await;
+    assert!(
+        typed_error.contains("invalid type: string"),
+        "{typed_error}"
+    );
+    assert_eq!(plain_out, "[a:2]");
+    std::fs::remove_dir_all(typed_root).ok();
+    std::fs::remove_dir_all(plain_root).ok();
 }

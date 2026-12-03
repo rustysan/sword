@@ -354,6 +354,7 @@ fn component_tag(
     name: &str,
     source: &str,
     start: usize,
+    registry: &crate::component::Components,
 ) -> Result<(String, String, usize, Option<String>), Error> {
     let bytes = source.as_bytes();
     let mut i = start + 3; // <x-
@@ -375,6 +376,9 @@ fn component_tag(
     // `<x-dynamic-component :component="name">` picks its component at render time.
     let dynamic_tag = tag == "dynamic-component";
     let mut dynamic: Option<String> = None;
+    // The literal name of `<x-dynamic-component component="...">`, when it is one.
+    let mut dynamic_literal: Option<String> = None;
+    let mut given: Vec<(String, String, String, usize)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     loop {
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
@@ -459,6 +463,9 @@ fn component_tag(
             serde_json::to_string(value)?
         };
         if dynamic_tag && prop == "component" {
+            if !bound {
+                dynamic_literal = Some(source[value_start..i].to_owned());
+            }
             dynamic = Some(value);
             i += 1; // the closing quote
             continue;
@@ -469,6 +476,12 @@ fn component_tag(
             serde_json::to_string(attribute_name)?
         ));
         let temporary = format!("__sword_prop_{}", deferred.len());
+        given.push((
+            prop.clone(),
+            temporary.clone(),
+            attribute_name.to_owned(),
+            prop_start,
+        ));
         props.push(format!("{temporary} = {value}"));
         deferred.push(format!("{prop} = {temporary}"));
         i += 1;
@@ -485,10 +498,61 @@ fn component_tag(
         "__sword_aware = __sword_aware_chain({{{passed}}}, (__sword_aware if __sword_aware is defined else none))"
     ));
     props.push(format!("__sword_attrs = {{{}}}", attributes.join(", ")));
-    props.push("__sword_declared = []".to_owned());
+    // A typed component's fields are not attributes; the rest of the tag's attributes are.
+    let typed_tag = match (&dynamic, &dynamic_literal) {
+        (None, _) => Some(tag),
+        (Some(_), Some(literal)) => Some(literal.as_str()),
+        (Some(_), None) => None,
+    };
+    let typed = typed_tag.and_then(|tag| registry.get(tag).map(|typed| (tag, typed)));
+    if let Some((typed_name, typed)) = typed {
+        let mut supplied = Vec::new();
+        for (prop, temporary, attribute, position) in &given {
+            if typed.fields.contains(&prop.as_str()) {
+                supplied.push(format!("{}: {temporary}", serde_json::to_string(prop)?));
+            } else if typed.strict {
+                return Err(error(
+                    name,
+                    source,
+                    *position,
+                    &format!("<x-{typed_name}> has no prop `{attribute}`"),
+                ));
+            }
+        }
+        let declared = typed
+            .fields
+            .iter()
+            .map(|field| serde_json::to_string(&field.replace('_', "-")))
+            .collect::<Result<Vec<_>, _>>()?;
+        props.push(format!("__sword_declared = [{}]", declared.join(", ")));
+        props.push(format!(
+            "__sword_typed_out = __sword_typed({}, {{{}}})",
+            serde_json::to_string(typed_name)?,
+            supplied.join(", ")
+        ));
+        deferred.retain(|binding| {
+            let bound_name = binding.split(" = ").next().unwrap_or_default();
+            !typed.fields.contains(&bound_name)
+        });
+        for field in &typed.fields {
+            deferred.push(format!("{field} = __sword_typed_out[\"{field}\"]"));
+        }
+    } else {
+        props.push("__sword_declared = []".to_owned());
+    }
     let component_name = format!("components.{tag}");
+    // A typed component named literally is included directly, even through the dynamic tag.
+    let include_name = typed.map_or_else(
+        || component_name.clone(),
+        |(typed_name, _)| format!("components.{typed_name}"),
+    );
+    let runtime_dynamic = if typed.is_some() {
+        None
+    } else {
+        dynamic.clone()
+    };
     let (line, column) = line_column(source, start);
-    let include_view = |name: &str| match &dynamic {
+    let include_view = |name: &str| match &runtime_dynamic {
         Some(_) => include_dynamic(line, column),
         None => include(name, line, column),
     };
@@ -501,7 +565,9 @@ fn component_tag(
                 "<x-dynamic-component> requires a component attribute",
             )
         })?;
-        props.insert(0, format!("__sword_dyn = __sword_component_name({value})"));
+        if typed.is_none() {
+            props.insert(0, format!("__sword_dyn = __sword_component_name({value})"));
+        }
     }
     let compiled = if paired {
         props.push("__sword_slot = \"\"".to_owned());
@@ -512,10 +578,10 @@ fn component_tag(
             "{{% with {} %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}",
             props.join(", "),
             deferred.join(", "),
-            include_view(&component_name)
+            include_view(&include_name)
         )
     };
-    let close = paired.then(|| format!("{{% endset %}}{{% set slot = (__sword_slot ~ slot)|safe %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}", deferred.join(", "), include_view(&component_name)));
+    let close = paired.then(|| format!("{{% endset %}}{{% set slot = (__sword_slot ~ slot)|safe %}}{{% with {} %}}{}{{% endwith %}}{{% endwith %}}", deferred.join(", "), include_view(&include_name)));
     Ok((compiled, component_name, i, close))
 }
 
@@ -845,9 +911,14 @@ struct Translator<'a> {
     fragments: Vec<(String, usize)>,
     sections: Vec<(String, usize)>,
     components: Vec<(String, bool, String, usize, usize)>,
+    typed: &'a crate::component::Components,
 }
 
-pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::Translation, Error> {
+pub(crate) fn translate(
+    name: &str,
+    source: &str,
+    typed: &crate::component::Components,
+) -> Result<crate::source_map::Translation, Error> {
     Translator {
         name,
         source,
@@ -861,11 +932,18 @@ pub(crate) fn translate(name: &str, source: &str) -> Result<crate::source_map::T
         fragments: Vec::new(),
         sections: Vec::new(),
         components: Vec::new(),
+        typed,
     }
     .run()
 }
 
 impl<'a> Translator<'a> {
+    /// Whether this template is the view of a registered typed component.
+    fn typed_here(&self) -> bool {
+        self.name
+            .strip_prefix("components.")
+            .is_some_and(|tag| self.typed.get(tag).is_some())
+    }
     fn run(mut self) -> Result<crate::source_map::Translation, Error> {
         while self.i < self.source.len() {
             let input_start = self.i;
@@ -1121,7 +1199,7 @@ impl<'a> Translator<'a> {
     fn component_open(&mut self) -> Result<(), Error> {
         let (name, source) = (self.name, self.source);
         let i = self.i;
-        let (compiled, component, end, close) = component_tag(name, source, i)?;
+        let (compiled, component, end, close) = component_tag(name, source, i, self.typed)?;
         if let Some(close) = close {
             self.components.push((component, false, close, i, end));
         }
@@ -1594,6 +1672,14 @@ impl<'a> Translator<'a> {
                 let (arg, next) = argument(name, source, end)?;
                 end = next;
                 self.out.push_str(&aware_props(name, source, i, arg)?);
+            }
+            "props" if self.typed_here() => {
+                return Err(error(
+                    name,
+                    source,
+                    i,
+                    "@props is not allowed in a typed component; declare props in Rust",
+                ));
             }
             "props" => {
                     let (arg, next) = argument(name, source, end)?;

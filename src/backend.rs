@@ -133,7 +133,30 @@ pub(crate) fn render_with_loader(
     env.add_function("__sword_require", require_value);
     env.add_function("__sword_csrf_token", csrf_token);
     env.add_function("__sword_each", each_pairs);
-    env.add_function("__sword_component_name", component_name);
+    let typed = cache.components();
+    let named = Arc::clone(&typed);
+    env.add_function(
+        "__sword_component_name",
+        move |value: Value| -> Result<String, minijinja::Error> {
+            let view = component_name(value)?;
+            let tag = view.strip_prefix("components.").unwrap_or(&view);
+            if named.get(tag).is_some() {
+                return Err(minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    format!(
+                        "<x-{tag}> is a typed component; name it literally, as in component=\"{tag}\""
+                    ),
+                ));
+            }
+            Ok(view)
+        },
+    );
+    env.add_function(
+        "__sword_typed",
+        move |name: String, given: Value| -> Result<Value, minijinja::Error> {
+            typed.build(&name, given)
+        },
+    );
     env.add_function("__sword_loop_meta", loop_meta);
     env.add_function("__sword_aware_chain", aware_chain);
     env.add_function("__sword_aware_get", aware_get);

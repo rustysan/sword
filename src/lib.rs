@@ -1,11 +1,13 @@
 //! Standalone, Blade-inspired HTML templates.
 mod backend;
 mod cache;
+mod component;
 mod config;
 mod error;
 mod parser;
 mod source_map;
 pub use cache::CacheStats;
+pub use component::{Component, ComponentError, Html};
 pub use config::{
     CACHE_CAPACITY_ENV, Config, ConfigBuilder, ConfigError, DEFAULT_CACHE_CAPACITY,
     MAX_CACHE_CAPACITY, VIEWS_ENV,
@@ -18,16 +20,45 @@ use serde::Serialize;
 pub struct Sword {
     config: Config,
     cache: std::sync::Arc<cache::Cache>,
+    components: std::sync::Arc<component::Components>,
 }
 impl Sword {
     pub fn new(config: Config) -> Self {
-        let cache = std::sync::Arc::new(cache::Cache::new(config.cache_capacity()));
-        Self { config, cache }
+        let components = std::sync::Arc::new(component::Components::default());
+        let cache = std::sync::Arc::new(cache::Cache::new(
+            config.cache_capacity(),
+            components.clone(),
+        ));
+        Self {
+            config,
+            cache,
+            components,
+        }
+    }
+    /// Register a typed component under the name used in markup: `"alert"` serves
+    /// `<x-alert>`, which renders `components/alert.sword.html`.
+    ///
+    /// The tag's attributes are deserialized into `T`; the template reads each field as a
+    /// variable. Registration happens while building the engine, which clears its cache.
+    /// It fails for a name that is invalid or already registered, and for a type that is
+    /// not a struct with named fields (`#[serde(flatten)]` is not supported).
+    pub fn with_component<T: Component>(mut self, name: &str) -> Result<Self, ComponentError> {
+        let mut components = (*self.components).clone();
+        components.register::<T>(name)?;
+        self.components = std::sync::Arc::new(components);
+        self.cache = std::sync::Arc::new(cache::Cache::new(
+            self.cache.stats().capacity,
+            self.components.clone(),
+        ));
+        Ok(self)
     }
     /// Set the maximum number of cached templates, capped at [`MAX_CACHE_CAPACITY`];
     /// zero disables caching.
     pub fn with_cache_capacity(mut self, capacity: usize) -> Self {
-        self.cache = std::sync::Arc::new(cache::Cache::new(capacity.min(MAX_CACHE_CAPACITY)));
+        self.cache = std::sync::Arc::new(cache::Cache::new(
+            capacity.min(MAX_CACHE_CAPACITY),
+            self.components.clone(),
+        ));
         self
     }
     /// Return cache counters and the current entry count.
