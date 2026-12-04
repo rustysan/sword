@@ -15,10 +15,10 @@ rustysan-sword = { path = "../rustysan-sword" }
 
 Features, none of them on by default:
 
-- `laravel`: `rustysan_sword::laravel::SwordServiceProvider` for Laravel Rust `>=0.1.0, <0.1.5`.
+- `laravel`: `rustysan_sword::laravel::SwordServiceProvider` for Laravel Rust `>=0.1.0, <0.3.0`.
 - `dump`: development-only `@dump`. It also needs `Config::dump(true)` and a `local` or `testing` environment.
 
-Requires Rust 1.99+, the same as Laravel Rust. Tested against Laravel Rust 0.1.0 and 0.1.4. See [installation and setup](https://github.com/rustysan/sword/blob/main/docs/installation-and-setup.md).
+Requires Rust 1.99+, the same as Laravel Rust. Tested against Laravel Rust 0.1.0, 0.1.6 and 0.2.0. See [installation and setup](https://github.com/rustysan/sword/blob/main/docs/installation-and-setup.md).
 
 ## Usage
 

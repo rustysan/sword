@@ -17,7 +17,7 @@ cargo package --locked --list
 
 Set `RUSTDOCFLAGS` to `-D warnings` when running `cargo doc`. README.md and all Markdown pages in docs/ run as rustdoc tests; lines starting with `# ` are compiled but hidden.
 
-Cargo.lock is committed and resolves the newest supported Laravel Rust (0.1.4). CI also runs the tests against 0.1.0 with `cargo update -p laravel-rust --precise 0.1.0`.
+Cargo.lock is committed and resolves the newest supported Laravel Rust (0.2.0). CI also runs the tests against 0.1.0 and 0.1.6 with `cargo update -p laravel-rust --precise <version>`.
 
 Also check the default release build contains no `@dump` code, and each feature on its own:
 

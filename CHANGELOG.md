@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+The `laravel` feature now accepts Laravel Rust `>=0.1.0, <0.3.0`. The suite passes
+unchanged against 0.1.0, 0.1.6 and 0.2.0, and `Cargo.lock` resolves 0.2.0.
+
 ## 0.1.0
 
 First release. Blade-inspired `.sword.html` templates translated to MiniJinja:

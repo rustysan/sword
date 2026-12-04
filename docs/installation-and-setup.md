@@ -14,7 +14,7 @@ rustysan-sword = { path = "../rustysan-sword" }
 
 Features, none of them on by default:
 
-- `laravel`: `rustysan_sword::laravel::SwordServiceProvider` for Laravel Rust `>=0.1.0, <0.1.5`.
+- `laravel`: `rustysan_sword::laravel::SwordServiceProvider` for Laravel Rust `>=0.1.0, <0.3.0`.
 - `dump`: development-only `@dump`. It also needs `Config::dump(true)` and a `local` or `testing` environment.
 
 Import the engine as `rustysan_sword::Sword`. The minimum supported Rust version is 1.99, which Laravel Rust itself requires.

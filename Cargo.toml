@@ -1,6 +1,6 @@
 [package]
 name = "rustysan-sword"
-version = "0.1.0"
+version = "0.1.1"
 description = "Blade-inspired HTML templates for Rust"
 edition = "2024"
 authors = ["Rustysan contributors"]
@@ -32,14 +32,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
-laravel = { package = "laravel-rust", version = ">=0.1.0, <0.1.5", default-features = false, optional = true }
+laravel = { package = "laravel-rust", version = ">=0.1.0, <0.3.0", default-features = false, optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
 # The adapter test that mixes Sword with Laravel's MiniJinja `.html` engine needs it; apps
 # that install this crate are not forced to enable it.
-laravel = { package = "laravel-rust", version = ">=0.1.0, <0.1.5", default-features = false, features = ["minijinja"] }
+laravel = { package = "laravel-rust", version = ">=0.1.0, <0.3.0", default-features = false, features = ["minijinja"] }
 
 [lints.rust]
 unsafe_code = "forbid"

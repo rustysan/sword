@@ -32,4 +32,4 @@ With the `dump` feature on, the provider also checks at boot: enabling `@dump` i
 
 The `laravel` feature enables no Laravel Rust features, so an application that installs this crate is not forced to take MiniJinja or Inertia.
 
-**Compatibility.** The crate declares Rust 1.99 as its minimum (`rust-version`), matching Laravel Rust; the whole suite passes on 1.99 and on the current stable release. The adapter accepts Laravel Rust `>=0.1.0, <0.1.5`; its tests pass against 0.1.0, which this workspace locks, and against 0.1.4. The `Engine` and `Template` API that the adapter uses is identical in both. Releases 0.1.1 to 0.1.3 are not tested.
+**Compatibility.** The crate declares Rust 1.99 as its minimum (`rust-version`), matching Laravel Rust; the whole suite passes on 1.99 and on the current stable release. The adapter accepts Laravel Rust `>=0.1.0, <0.3.0`; its tests pass against 0.1.0, 0.1.6 and 0.2.0, which `Cargo.lock` resolves. The `Engine` and `Template` API that the adapter uses is the same in all three. The releases in between are not tested.

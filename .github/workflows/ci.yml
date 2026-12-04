@@ -61,18 +61,22 @@ jobs:
       - run: cargo +1.99.0 test --locked --all-targets --features laravel,dump
       - run: cargo +1.99.0 test --locked --doc --features laravel,dump
 
-  laravel-rust-0-1-0:
-    name: Laravel Rust 0.1.0
+  laravel-rust-older:
+    name: Laravel Rust ${{ matrix.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.1.0", "0.1.6"]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # Cargo.lock resolves the newest supported release (0.1.4); also test the oldest.
-      - run: cargo update -p laravel-rust --precise 0.1.0
+      # Cargo.lock resolves the newest supported release (0.2.0); also test older ones.
+      - run: cargo update -p laravel-rust --precise ${{ matrix.version }}
       - run: cargo test --all-targets --features laravel,dump
 
   release-build:

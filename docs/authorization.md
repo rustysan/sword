@@ -11,7 +11,7 @@ weight: 7
 @canany(['edit', 'delete'], post.id) Manage @endcanany
 ```
 
-Sword runs no policies. In laravel-rust 0.1.0 and 0.1.4 a view engine receives no user, guard or gate, and policy checks are asynchronous typed calls, so they cannot run inside a template. Make the decisions in the handler with the application's own authorization and record the answers in an `AuthContext`, passed as the view data `auth`:
+Sword runs no policies. In laravel-rust 0.1.0 to 0.2.0 a view engine receives no user, guard or gate, and policy checks are asynchronous typed calls, so they cannot run inside a template. Make the decisions in the handler with the application's own authorization and record the answers in an `AuthContext`, passed as the view data `auth`:
 
 ```rust,ignore
 let auth = AuthContext::authenticated()
