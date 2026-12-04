@@ -86,7 +86,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked --release
-      - run: "! strings target/release/librust_avel_sword.rlib | grep -q sword-dump"
+      - run: "! strings target/release/librustysan_sword.rlib | grep -q sword-dump"
 
   audit:
     name: Security audit

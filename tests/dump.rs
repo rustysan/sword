@@ -1,5 +1,5 @@
 //! Tests for dump.
-use rust_avel_sword::{Config, Error, Sword};
+use rustysan_sword::{Config, Error, Sword};
 use serde_json::json;
 
 fn engine(environment: &str, enabled: bool) -> Sword {

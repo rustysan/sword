@@ -1,5 +1,5 @@
 //! Malformed input must produce an error or output, never a panic or a hang.
-use rust_avel_sword::{AuthContext, Config, Error, Sword};
+use rustysan_sword::{AuthContext, Config, Error, Sword};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -165,10 +165,10 @@ fn engine_and_error_types_can_cross_threads() {
     assert_thread_safe::<Config>();
     assert_thread_safe::<AuthContext>();
     assert_thread_safe::<Error>();
-    assert_thread_safe::<rust_avel_sword::ConfigError>();
-    assert_thread_safe::<rust_avel_sword::ComponentError>();
+    assert_thread_safe::<rustysan_sword::ConfigError>();
+    assert_thread_safe::<rustysan_sword::ComponentError>();
     fn assert_error<T: std::error::Error>() {}
     assert_error::<Error>();
-    assert_error::<rust_avel_sword::ConfigError>();
-    assert_error::<rust_avel_sword::ComponentError>();
+    assert_error::<rustysan_sword::ConfigError>();
+    assert_error::<rustysan_sword::ComponentError>();
 }

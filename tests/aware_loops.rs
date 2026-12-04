@@ -1,5 +1,5 @@
 //! Tests for aware loops.
-use rust_avel_sword::{Config, Sword};
+use rustysan_sword::{Config, Sword};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ fn aware_engine() -> Sword {
     )
 }
 
-fn render(source: &str, data: serde_json::Value) -> Result<String, rust_avel_sword::Error> {
+fn render(source: &str, data: serde_json::Value) -> Result<String, rustysan_sword::Error> {
     Sword::default().render_source("page", source, &data)
 }
 

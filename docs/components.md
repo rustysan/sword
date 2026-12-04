@@ -6,7 +6,7 @@ weight: 6
 A component can have its props declared as a Rust struct that serde fills from the tag, so a missing, misspelled or mistyped prop is an error at the tag instead of a blank in the output:
 
 ```rust
-use rust_avel_sword::{Component, ComponentError, Html, Sword};
+use rustysan_sword::{Component, ComponentError, Html, Sword};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -32,7 +32,7 @@ impl Component for Alert {
     }
 }
 
-# let config = rust_avel_sword::Config::default();
+# let config = rustysan_sword::Config::default();
 let sword = Sword::new(config).with_component::<Alert>("alert")?;
 # Ok::<(), ComponentError>(())
 ```

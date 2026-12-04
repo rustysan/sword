@@ -1,5 +1,5 @@
 //! Tests for config.
-use rust_avel_sword::{
+use rustysan_sword::{
     CACHE_CAPACITY_ENV, Config, ConfigBuilder, ConfigError, MAX_CACHE_CAPACITY, Sword, VIEWS_ENV,
 };
 use serde_json::json;

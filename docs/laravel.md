@@ -3,7 +3,7 @@ title: Laravel Rust adapter
 weight: 16
 ---
 
-With the optional `laravel` feature, `rust_avel_sword::laravel::SwordServiceProvider` registers the `sword.html` extension through `Engine`, the view-engine API that Laravel Rust documents for other template languages. Laravel tries the most recently registered extension first, so this provider gives Sword precedence over an existing `.html` engine when registered later. A Laravel bootstrap fixture verifies mixed views, precedence, and session-backed CSRF fields. Markup attached with `View::with_html` is displayed unescaped, and every other value is still escaped. `View::fragment` and `fragment_if` render one `@fragment` block (see below); plain-text rendering returns a template error. A template without a session cannot render `@csrf`, and says so.
+With the optional `laravel` feature, `rustysan_sword::laravel::SwordServiceProvider` registers the `sword.html` extension through `Engine`, the view-engine API that Laravel Rust documents for other template languages. Laravel tries the most recently registered extension first, so this provider gives Sword precedence over an existing `.html` engine when registered later. A Laravel bootstrap fixture verifies mixed views, precedence, and session-backed CSRF fields. Markup attached with `View::with_html` is displayed unescaped, and every other value is still escaped. `View::fragment` and `fragment_if` render one `@fragment` block (see below); plain-text rendering returns a template error. A template without a session cannot render `@csrf`, and says so.
 
 ## Registering and configuring the provider
 

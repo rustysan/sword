@@ -5,7 +5,7 @@ use laravel::{
     config::Env,
     view::{data, view},
 };
-use rust_avel_sword::laravel::SwordServiceProvider;
+use rustysan_sword::laravel::SwordServiceProvider;
 
 mod common;
 
@@ -470,7 +470,7 @@ struct Pill {
     #[serde(default)]
     count: u32,
 }
-impl rust_avel_sword::Component for Pill {}
+impl rustysan_sword::Component for Pill {}
 
 fn typed_app(name: &str, typed: bool) -> (Application, std::path::PathBuf) {
     let root = std::env::temp_dir().join(format!("sword-typed-app-{}-{name}", std::process::id()));
@@ -534,7 +534,7 @@ async fn auth_context_crosses_the_view_boundary() {
             providers.add(SwordServiceProvider::new());
         })
         .create();
-    let auth = rust_avel_sword::AuthContext::authenticated().ability_for("edit", 3, true);
+    let auth = rustysan_sword::AuthContext::authenticated().ability_for("edit", 3, true);
     let missing = app
         .scope(async || view("page", data! {}).render().unwrap_err().to_string())
         .await;
@@ -667,7 +667,7 @@ async fn vite_renders_trusted_asset_tags_from_the_manifest_and_the_dev_server() 
 mod dump {
     use super::common::{self, Scratch};
     use laravel::view::{data, view};
-    use rust_avel_sword::laravel::SwordServiceProvider;
+    use rustysan_sword::laravel::SwordServiceProvider;
 
     const PAGE: &str = "[@dump(user, ['name'])][@dump(missing.x)]";
 
@@ -771,7 +771,7 @@ mod dump {
 
 mod settings {
     use super::common::{self, Scratch};
-    use rust_avel_sword::laravel::{SwordServiceProvider, SwordSettings};
+    use rustysan_sword::laravel::{SwordServiceProvider, SwordSettings};
 
     fn page() -> Scratch {
         Scratch::new("settings", &[("page.sword.html", "x")])
@@ -875,7 +875,7 @@ async fn who(
     laravel::context::add("who", &who);
     // Yield so the requests interleave between recording and rendering.
     tokio::task::yield_now().await;
-    let auth = rust_avel_sword::AuthContext::authenticated().ability_for("see", id, id % 2 == 0);
+    let auth = rustysan_sword::AuthContext::authenticated().ability_for("see", id, id % 2 == 0);
     Ok(view("who", data! { id => id, auth => auth })
         .render()?
         .into_string())

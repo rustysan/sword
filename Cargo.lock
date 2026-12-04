@@ -2498,7 +2498,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rust-avel-sword"
+name = "rustysan-sword"
 version = "0.1.0"
 dependencies = [
  "laravel-rust",

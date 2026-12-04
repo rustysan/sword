@@ -1,5 +1,5 @@
 //! Tests for tracing.
-use rust_avel_sword::{Config, Sword};
+use rustysan_sword::{Config, Sword};
 use serde_json::json;
 use std::{
     fmt::Debug,

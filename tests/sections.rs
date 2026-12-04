@@ -1,8 +1,8 @@
 //! Tests for sections.
-use rust_avel_sword::Sword;
+use rustysan_sword::Sword;
 use serde_json::json;
 
-fn render(source: &str) -> Result<String, rust_avel_sword::Error> {
+fn render(source: &str) -> Result<String, rustysan_sword::Error> {
     Sword::default().render_source("page", source, &json!({"v": "<v>"}))
 }
 

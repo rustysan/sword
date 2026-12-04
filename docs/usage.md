@@ -4,14 +4,14 @@ weight: 4
 ---
 
 ```rust
-use rust_avel_sword::Sword;
+use rustysan_sword::Sword;
 use serde_json::json;
 
 let html = Sword::default().render_source(
     "greeting", "Hello {{ name }}", &json!({"name": "<Ada>"})
 )?;
 assert_eq!(html, "Hello &lt;Ada&gt;");
-# Ok::<(), rust_avel_sword::Error>(())
+# Ok::<(), rustysan_sword::Error>(())
 ```
 
 `Sword::render` resolves dotted names to `.sword.html` under ordered template roots, defaulting to `resources/views`; see [Configuration](#configuration). Rendering reads each visited source on every call and uses a bounded in-memory artifact cache; there is no persistent template cache. Includes, components, and layouts are loaded when execution reaches them, so an include in an untaken branch is not resolved. Visited cycles return a typed error, and visited dependency chains are limited to 64 templates. Lookup rejects path separators and traversal in names.

@@ -1,5 +1,5 @@
 //! Tests for auth.
-use rust_avel_sword::{AuthContext, Error, Sword};
+use rustysan_sword::{AuthContext, Error, Sword};
 use serde_json::json;
 
 fn render(source: &str, auth: &AuthContext) -> Result<String, Error> {

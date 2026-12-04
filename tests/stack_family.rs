@@ -1,5 +1,5 @@
 //! Tests for stack family.
-use rust_avel_sword::{Error, Sword};
+use rustysan_sword::{Error, Sword};
 use serde_json::json;
 
 fn render(source: &str) -> Result<String, Error> {

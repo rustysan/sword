@@ -5,7 +5,7 @@
 
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
-use rust_avel_sword::laravel::SwordServiceProvider;
+use rustysan_sword::laravel::SwordServiceProvider;
 use std::path::{Path, PathBuf};
 
 /// The checked-in fixture application (`tests/fixtures/app`).

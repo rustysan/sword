@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, fmt::Display};
 /// answers here. Pass the value as the view data `auth`:
 ///
 /// ```
-/// use rust_avel_sword::AuthContext;
+/// use rustysan_sword::AuthContext;
 ///
 /// let auth = AuthContext::authenticated()
 ///     .guard("admin", false)

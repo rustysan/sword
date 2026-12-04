@@ -1,5 +1,5 @@
 //! Tests for stacks.
-use rust_avel_sword::{Config, Error, Sword};
+use rustysan_sword::{Config, Error, Sword};
 use serde_json::json;
 use std::path::PathBuf;
 

@@ -1,5 +1,5 @@
 //! Tests for loop bags.
-use rust_avel_sword::Sword;
+use rustysan_sword::Sword;
 use serde_json::json;
 
 #[test]
@@ -74,7 +74,7 @@ fn loop_fields_outside_a_loop_read_caller_data() {
 
 #[test]
 fn included_views_see_the_enclosing_loop_metadata() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![

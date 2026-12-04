@@ -1,6 +1,6 @@
 ---
 title: v1
 slogan: Blade-inspired HTML templates for Rust
-githubUrl: https://github.com/rust-avel/sword
+githubUrl: https://github.com/rustysan/sword
 branch: main
 ---

@@ -23,7 +23,7 @@ Also check the default release build contains no `@dump` code, and each feature 
 
 ```sh
 cargo build --release
-strings target/release/librust_avel_sword.rlib | grep -c sword-dump
+strings target/release/librustysan_sword.rlib | grep -c sword-dump
 cargo test --features dump
 cargo test --features laravel
 ```

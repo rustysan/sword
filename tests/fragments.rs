@@ -1,5 +1,5 @@
 //! Tests for fragments.
-use rust_avel_sword::{Error, Sword};
+use rustysan_sword::{Error, Sword};
 use serde_json::json;
 
 const PAGE: &str = "<h1>{{ title }}</h1>@fragment('card')<b>{{ name }}</b>@endfragment!";
@@ -82,7 +82,7 @@ fn fragments_nest_and_repeats_keep_the_last_capture() {
 #[test]
 fn a_fragment_inside_a_layout_section_is_reachable_through_a_file_view() {
     let engine = Sword::new(
-        rust_avel_sword::Config::builder()
+        rustysan_sword::Config::builder()
             .roots(vec![
                 std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                     .join("tests/fixtures/templates"),

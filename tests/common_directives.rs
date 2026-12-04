@@ -1,5 +1,5 @@
 //! Tests for common directives.
-use rust_avel_sword::Sword;
+use rustysan_sword::Sword;
 use serde_json::json;
 
 #[test]
@@ -81,7 +81,7 @@ fn conditional_loop_control_uses_nearest_loop() {
 
 #[test]
 fn named_slot_shorthand_renders_and_validates_closing_name() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let root =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/templates");
     let sword = Sword::new(Config::builder().roots(vec![root]).build().unwrap());
@@ -93,7 +93,7 @@ fn named_slot_shorthand_renders_and_validates_closing_name() {
     let broken = "<x-panel><x-slot:header>Hi</x-slot:other></x-panel>";
     assert!(matches!(
         sword.render_source("page", broken, &json!({})),
-        Err(rust_avel_sword::Error::Syntax { .. })
+        Err(rustysan_sword::Error::Syntax { .. })
     ));
 }
 
@@ -142,7 +142,7 @@ fn class_and_style_filter_conditions_and_escape_values() {
 
 #[test]
 fn malformed_class_and_style_lists_are_syntax_errors() {
-    use rust_avel_sword::Error;
+    use rustysan_sword::Error;
     let sword = Sword::default();
     for source in [
         "@class('a')",
@@ -166,7 +166,7 @@ fn malformed_class_and_style_lists_are_syntax_errors() {
 
 #[test]
 fn class_condition_errors_keep_the_original_line() {
-    use rust_avel_sword::Error;
+    use rustysan_sword::Error;
     let error = Sword::default()
         .render_source("css", "<p>\n<i @class(['a' => missing])>", &json!({}))
         .unwrap_err();
@@ -175,7 +175,7 @@ fn class_condition_errors_keep_the_original_line() {
 
 #[test]
 fn raw_output_and_whitespace_control_are_syntax_errors() {
-    use rust_avel_sword::Error;
+    use rustysan_sword::Error;
     let sword = Sword::default();
     for (source, line, column) in [
         ("{!! html !!}", 1, 1),

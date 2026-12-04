@@ -1,5 +1,5 @@
 //! Tests for orders.
-use rust_avel_sword::Sword;
+use rustysan_sword::Sword;
 use serde_json::json;
 
 #[test]
@@ -47,7 +47,7 @@ fn nested_and_errors() {
 
 #[test]
 fn includes_and_layouts_share_render_scope() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -147,7 +147,7 @@ fn validation_message_is_scoped_and_escaped() {
 
 #[test]
 fn cyclic_dependencies_return_a_cycle_error() {
-    use rust_avel_sword::{Config, Error};
+    use rustysan_sword::{Config, Error};
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -162,7 +162,7 @@ fn cyclic_dependencies_return_a_cycle_error() {
 
 #[test]
 fn self_closing_components_bind_and_escape_props() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -177,7 +177,7 @@ fn self_closing_components_bind_and_escape_props() {
 
 #[test]
 fn paired_components_render_default_and_named_slots_as_markup() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -198,7 +198,7 @@ fn paired_components_render_default_and_named_slots_as_markup() {
 
 #[test]
 fn nested_components_inside_named_slots_keep_markup_and_escape_values() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -224,7 +224,7 @@ fn nested_components_inside_named_slots_keep_markup_and_escape_values() {
 
 #[test]
 fn component_declared_defaults_apply_only_when_prop_is_absent() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -245,7 +245,7 @@ fn component_declared_defaults_apply_only_when_prop_is_absent() {
 
 #[test]
 fn component_attributes_merge_and_escape() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -271,7 +271,7 @@ fn component_attributes_merge_and_escape() {
 fn component_colon_attributes_forward_without_changing_later_props() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views");
     let engine = Sword::new(
-        rust_avel_sword::Config::builder()
+        rustysan_sword::Config::builder()
             .root(root)
             .build()
             .unwrap(),
@@ -304,7 +304,7 @@ fn invalid_attribute_names_are_not_rendered_as_trusted_markup() {
 
 #[test]
 fn backend_errors_keep_source_lines_after_multiline_directives() {
-    use rust_avel_sword::Error;
+    use rustysan_sword::Error;
     let source = "@foreach(\n  items as item\n)\n{{ item.missing }}\n@endforeach";
     let error = Sword::default()
         .render_source("orders", source, &json!({"items":[{}]}))
@@ -314,7 +314,7 @@ fn backend_errors_keep_source_lines_after_multiline_directives() {
 
 #[test]
 fn errors_in_includes_identify_the_dependency_and_original_line() {
-    use rust_avel_sword::{Config, Error};
+    use rustysan_sword::{Config, Error};
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -333,7 +333,7 @@ fn errors_in_includes_identify_the_dependency_and_original_line() {
 
 #[test]
 fn cycles_are_checked_only_when_dependencies_are_visited() {
-    use rust_avel_sword::{Config, Error};
+    use rustysan_sword::{Config, Error};
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -368,7 +368,7 @@ fn cycles_are_checked_only_when_dependencies_are_visited() {
 
 #[test]
 fn visited_dependencies_are_limited_to_64() {
-    use rust_avel_sword::{Config, Error};
+    use rustysan_sword::{Config, Error};
     let root = std::env::temp_dir().join(format!("sword-depth-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     for i in 0..65 {
@@ -391,7 +391,7 @@ fn visited_dependencies_are_limited_to_64() {
 
 #[test]
 fn repeated_includes_release_the_active_dependency() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -442,7 +442,7 @@ fn component_tags_require_a_letter_after_the_prefix() {
 
 #[test]
 fn components_whose_names_start_with_slot_are_not_slots() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -461,7 +461,7 @@ fn components_whose_names_start_with_slot_are_not_slots() {
 
 #[test]
 fn attribute_merge_defaults_may_contain_commas() {
-    use rust_avel_sword::Config;
+    use rustysan_sword::Config;
     let engine = Sword::new(
         Config::builder()
             .roots(vec![
@@ -482,7 +482,7 @@ fn attribute_merge_defaults_may_contain_commas() {
 
 #[test]
 fn malformed_attribute_merge_lists_are_syntax_errors() {
-    use rust_avel_sword::{Config, Error};
+    use rustysan_sword::{Config, Error};
     let engine = Sword::new(Config::default());
     for source in [
         "{{ attributes.merge(['class' => 'a', 'b']) }}",
@@ -503,7 +503,7 @@ fn malformed_attribute_merge_lists_are_syntax_errors() {
 
 #[test]
 fn csrf_without_a_token_explains_how_to_get_one() {
-    use rust_avel_sword::Error;
+    use rustysan_sword::Error;
     let error = Sword::default()
         .render_source("form", "<form>\n@csrf\n</form>", &json!({}))
         .unwrap_err();

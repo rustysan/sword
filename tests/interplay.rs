@@ -1,5 +1,5 @@
 //! How the newer directive families behave together and inside the older ones.
-use rust_avel_sword::{AuthContext, Config, Error, Sword};
+use rustysan_sword::{AuthContext, Config, Error, Sword};
 use serde_json::json;
 
 fn auth() -> AuthContext {

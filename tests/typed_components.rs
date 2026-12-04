@@ -1,5 +1,5 @@
 //! Tests for typed components.
-use rust_avel_sword::{Component, ComponentError, Config, Html, Sword};
+use rustysan_sword::{Component, ComponentError, Config, Html, Sword};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::PathBuf;
@@ -86,7 +86,7 @@ fn engine() -> Sword {
         .unwrap()
 }
 
-fn render(source: &str) -> Result<String, rust_avel_sword::Error> {
+fn render(source: &str) -> Result<String, rustysan_sword::Error> {
     engine().render_source("page", source, &json!({}))
 }
 
@@ -133,7 +133,7 @@ fn unknown_attributes_become_html_attributes() {
 fn strict_components_reject_unknown_attributes() {
     let error = render(r#"<x-strictbadge text="hi" data-x="1" />"#).unwrap_err();
     assert!(
-        matches!(error, rust_avel_sword::Error::Syntax { line: 1, .. }),
+        matches!(error, rustysan_sword::Error::Syntax { line: 1, .. }),
         "{error}"
     );
     assert!(error.to_string().contains("no prop `data-x`"), "{error}");

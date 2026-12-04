@@ -1,5 +1,5 @@
 //! Tests for switch.
-use rust_avel_sword::{Error, Sword};
+use rustysan_sword::{Error, Sword};
 use serde_json::{Value, json};
 
 fn render(source: &str, data: Value) -> Result<String, Error> {

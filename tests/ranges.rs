@@ -1,5 +1,5 @@
 //! Tests for ranges.
-use rust_avel_sword::{Error, Sword};
+use rustysan_sword::{Error, Sword};
 use serde_json::json;
 
 fn render(source: &str, data: serde_json::Value) -> Result<String, Error> {
@@ -95,7 +95,7 @@ fn each_accepts_a_range() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("v.sword.html"), "[{{ n }}]").unwrap();
     let engine = Sword::new(
-        rust_avel_sword::Config::builder()
+        rustysan_sword::Config::builder()
             .roots(vec![dir.clone()])
             .build()
             .unwrap(),

@@ -1057,7 +1057,7 @@ fn auth_error(message: &str) -> minijinja::Error {
 fn recorded(auth: &Value, path: &[&str], what: &str) -> Result<bool, minijinja::Error> {
     if auth.is_undefined() || auth.is_none() {
         return Err(auth_error(
-            "no auth context: pass a rust_avel_sword::AuthContext as the view data `auth`",
+            "no auth context: pass a rustysan_sword::AuthContext as the view data `auth`",
         ));
     }
     if auth.kind() != minijinja::value::ValueKind::Map {
