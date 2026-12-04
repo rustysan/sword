@@ -417,17 +417,21 @@ fn component_tag(
         }
         let prop_start = i;
         while i < bytes.len()
-            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-'))
+            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-' | b':'))
         {
             i += 1;
         }
         let attribute_name = &source[prop_start..i];
-        let prop = attribute_name.replace('-', "_");
+        let prop = attribute_name.replace(['-', ':'], "_");
         if prop.is_empty()
             || prop.as_bytes()[0].is_ascii_digit()
             || prop == "slot"
             || prop.starts_with("__sword")
-            || !seen.insert(prop.clone())
+            || !seen.insert(if attribute_name.contains(':') {
+                attribute_name.to_owned()
+            } else {
+                prop.clone()
+            })
         {
             return Err(error(
                 name,
@@ -485,12 +489,11 @@ fn component_tag(
             i += 1; // the closing quote
             continue;
         }
-        prop_names.push(serde_json::to_string(&prop)?);
         attributes.push(format!(
             "{}: {value}",
             serde_json::to_string(attribute_name)?
         ));
-        let temporary = format!("__sword_prop_{}", deferred.len());
+        let temporary = format!("__sword_prop_{}", given.len());
         given.push((
             prop.clone(),
             temporary.clone(),
@@ -498,16 +501,19 @@ fn component_tag(
             prop_start,
         ));
         props.push(format!("{temporary} = {value}"));
-        deferred.push(format!("{prop} = {temporary}"));
+        if !attribute_name.contains(':') {
+            prop_names.push(serde_json::to_string(&prop)?);
+            deferred.push(format!("{prop} = {temporary}"));
+        }
         i += 1;
     }
     props.push(format!("__sword_props = [{}]", prop_names.join(", ")));
     // Props passed to this component, nearest first, for `@aware` in descendants.
-    let passed = prop_names
+    let passed = given
         .iter()
-        .enumerate()
-        .map(|(index, prop)| format!("{prop}: __sword_prop_{index}"))
-        .collect::<Vec<_>>()
+        .filter(|(_, _, attribute, _)| !attribute.contains(':'))
+        .map(|(prop, temporary, _, _)| Ok(format!("{}: {temporary}", serde_json::to_string(prop)?)))
+        .collect::<Result<Vec<_>, serde_json::Error>>()?
         .join(", ");
     props.push(format!(
         "__sword_aware = __sword_aware_chain({{{passed}}}, (__sword_aware if __sword_aware is defined else none))"
@@ -523,6 +529,17 @@ fn component_tag(
     if let Some((typed_name, typed)) = typed {
         let mut supplied = Vec::new();
         for (prop, temporary, attribute, position) in &given {
+            if attribute.contains(':') {
+                if typed.strict {
+                    return Err(error(
+                        name,
+                        source,
+                        *position,
+                        &format!("<x-{typed_name}> has no prop `{attribute}`"),
+                    ));
+                }
+                continue;
+            }
             if typed.fields.contains(&prop.as_str()) {
                 supplied.push(format!("{}: {temporary}", serde_json::to_string(prop)?));
             } else if typed.strict {

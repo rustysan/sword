@@ -936,7 +936,7 @@ fn render_attributes(
         if name.is_empty()
             || !name
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
         {
             return Err(minijinja::Error::new(
                 minijinja::ErrorKind::InvalidOperation,

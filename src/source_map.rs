@@ -359,7 +359,7 @@ impl SourceMap {
                 }
                 let name_start = i;
                 while i < bytes.len()
-                    && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-'))
+                    && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-' | b':'))
                 {
                     i += 1;
                 }

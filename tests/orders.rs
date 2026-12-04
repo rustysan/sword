@@ -268,6 +268,27 @@ fn component_attributes_merge_and_escape() {
 }
 
 #[test]
+fn component_colon_attributes_forward_without_changing_later_props() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/views");
+    let engine = Sword::new(
+        rust_avel_sword::Config::builder()
+            .root(root)
+            .build()
+            .unwrap(),
+    );
+    let html = engine
+        .render_source(
+            "button",
+            r#"<x-button :rusty:click="action" type="submit" data-id="one">OK</x-button>"#,
+            &json!({"action": "Save\"<"}),
+        )
+        .unwrap();
+    assert!(html.contains("rusty:click=\"Save&quot;&lt;\""), "{html}");
+    assert!(html.contains("type=\"submit\""), "{html}");
+    assert!(html.contains("data-id=\"one\""), "{html}");
+}
+
+#[test]
 fn invalid_attribute_names_are_not_rendered_as_trusted_markup() {
     // Reserved component state cannot be supplied as data, so an injected attribute
     // map never reaches trusted attribute rendering.
